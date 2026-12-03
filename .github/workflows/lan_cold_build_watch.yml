@@ -1,0 +1,57 @@
+name: Complete current LAN cold build
+on:
+  push:
+    branches: ['codex/lan-only-1.5.3.5']
+    paths: ['.github/workflows/lan_cold_build_watch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lan-cold-build-watch
+  cancel-in-progress: true
+jobs:
+  wait-for-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions:
+      actions: write
+    steps:
+      - name: Advance from the old bootstrap run after its dependency cache is safe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import json, os, time, urllib.request
+          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          run_id=47166267353
+          expected_head='d6b62d635b58f0d798a3d55b996736a81b7b32ee'
+          def get(path):
+              request=urllib.request.Request(base+path,headers=headers)
+              return json.load(urllib.request.urlopen(request,timeout=30))
+          previous=None
+          for attempt in range(160):
+              run=get('/runs/'+str(run_id)+'?check='+str(time.time_ns()))
+              if run['head_sha'] != expected_head or run['head_branch'] != 'codex/lan-only-1.5.3.5':
+                  raise SystemExit('Bootstrap run identity mismatch')
+              if run['status']=='completed':
+                  print('Bootstrap run finished:',run['conclusion']); break
+              jobs=get('/runs/'+str(run_id)+'/jobs?per_page=100&check='+str(time.time_ns()))['jobs']
+              dependency=next(job for job in jobs if job['name']=='dependencies')
+              state=[(step['name'],step['status'],step['conclusion']) for step in dependency['steps']]
+              if state!=previous:
+                  print('Dependency steps:',state); previous=state
+              if dependency['status']=='completed':
+                  if dependency['conclusion']!='success':
+                      raise SystemExit('Bootstrap dependency build failed; inspect diagnostics')
+                  cache=next(step for step in dependency['steps'] if step['name']=='Run actions/cache/save@v4')
+                  if cache['conclusion']!='success': raise SystemExit('Dependency cache was not saved')
+                  request=urllib.request.Request(base+'/runs/'+str(run_id)+'/cancel',headers=headers,method='POST',data=b'')
+                  with urllib.request.urlopen(request,timeout=30) as response:
+                      print('Stopped obsolete app compilation after saving the dependency cache:',response.status)
+                  break
+              time.sleep(45)
+          else:
+              raise SystemExit('Timed out waiting for bootstrap dependency cache')
+          PY
+
