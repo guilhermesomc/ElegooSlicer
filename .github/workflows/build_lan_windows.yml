@@ -51,7 +51,8 @@ jobs:
         shell: pwsh
         run: |
           $env:Path += ';C:\Strawberry\perl\bin;C:\Program Files\NASM'
-          $prefix = "$env:GITHUB_WORKSPACE/deps/build-lan/ElegooSlicer_dep"
+          $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
+          $prefix = "$workspace/deps/build-lan/ElegooSlicer_dep"
           cmake -S deps -B deps/build-lan -G 'Visual Studio 17 2022' -A x64 "-DDESTDIR=$prefix" -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build deps/build-lan --config Release --target deps --parallel 2
@@ -99,8 +100,9 @@ jobs:
       - name: Configure and compile
         shell: pwsh
         run: |
-          $prefix = "$env:GITHUB_WORKSPACE/deps/build-lan/ElegooSlicer_dep/usr/local"
-          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$env:GITHUB_WORKSPACE/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1
+          $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
+          $prefix = "$workspace/deps/build-lan/ElegooSlicer_dep/usr/local"
+          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$workspace/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build-lan --config Release --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -120,3 +122,4 @@ jobs:
             build-lan/**/*.log
             build-lan/**/CMakeCache.txt
           retention-days: 7
+
