@@ -80,9 +80,10 @@ public:
     void LoadURL(const wxString& url) override
     {
         const auto encoded = url.ToUTF8();
-        if (!Slic3r::LocalNetworkPolicy::is_local_web_url(std::string(encoded.data()))) return;
-        m_pendingLocalUrl = url;
-        if (m_privacyReady) wxWebViewEdge::LoadURL(url);
+        const auto normalized = Slic3r::LocalNetworkPolicy::normalize_local_web_url(std::string(encoded.data()));
+        if (!Slic3r::LocalNetworkPolicy::is_local_web_url(normalized)) return;
+        m_pendingLocalUrl = wxString::FromUTF8(normalized.c_str());
+        if (m_privacyReady) wxWebViewEdge::LoadURL(m_pendingLocalUrl);
     }
     ~WebViewEdge(){
         // Clean up any registered script message handlers
@@ -329,15 +330,15 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
     // If the variable already contains other arguments, we just append ours.
     wxString additional_args;
     wxGetEnv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &additional_args);
-    if (!additional_args.Contains("--disable-gpu")) {
-        if (!additional_args.empty())
-            additional_args += " ";
-        additional_args += "--disable-gpu";
-        additional_args += " --no-proxy-server --disable-background-networking --disable-component-update --disable-domain-reliability --disable-breakpad --disable-crash-reporter";
-        wxSetEnv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", additional_args);
-        BOOST_LOG_TRIVIAL(info) << "WebView2: Set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="
-                                << additional_args.ToUTF8().data();
+    for (const char* flag : {"--disable-gpu", "--no-proxy-server", "--disable-background-networking",
+                             "--disable-component-update", "--disable-domain-reliability",
+                             "--disable-breakpad", "--disable-crash-reporter"}) {
+        if (!additional_args.Contains(flag)) {
+            if (!additional_args.empty()) additional_args += " ";
+            additional_args += flag;
+        }
     }
+    wxSetEnv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", additional_args);
 
     wxWebView* webView = new WebViewEdge;
 #elif defined(__WXOSX__)

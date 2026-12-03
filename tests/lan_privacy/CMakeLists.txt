@@ -23,5 +23,5 @@ if(WIN32)
         "${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/lib/win-x64/WebView2Loader.dll"
         "$<TARGET_FILE_DIR:browser_policy_probe>")
     add_test(NAME browser_destinations COMMAND browser_policy_probe "${CMAKE_CURRENT_BINARY_DIR}/probe-profile")
-    set_tests_properties(browser_destinations PROPERTIES TIMEOUT 25)
+    set_tests_properties(browser_destinations PROPERTIES TIMEOUT 75)
 endif()

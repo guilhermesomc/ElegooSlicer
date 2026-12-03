@@ -56,7 +56,11 @@ int main()
     };
     for (const auto& url : web_allowed) if (!is_local_web_url(url)) ++failures;
     for (const auto& url : web_blocked) if (is_local_web_url(url)) ++failures;
+    if (normalize_local_web_url("C:/resources/web/index.html") != "file:///C:/resources/web/index.html") ++failures;
+    if (normalize_local_web_url("https://example.com") != "https://example.com") ++failures;
+    if (is_local_web_url(normalize_local_web_url("//server/share/index.html"))) ++failures;
     std::cout << "URL cases: " << allowed.size() + blocked.size()
-              << "; IPv4 boundary cases: 256; failures: " << failures << '\n';
+              << "; web URL cases: " << web_allowed.size() + web_blocked.size()
+              << "; Windows path cases: 3; IPv4 boundary cases: 256; failures: " << failures << '\n';
     return failures ? 1 : 0;
 }

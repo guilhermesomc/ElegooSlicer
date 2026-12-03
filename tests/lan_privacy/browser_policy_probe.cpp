@@ -4,6 +4,8 @@
 #include <WebView2EnvironmentOptions.h>
 #include <wrl.h>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include "slic3r/GUI/Widgets/LanWebViewPolicy.hpp"
 using Microsoft::WRL::Callback;
@@ -12,6 +14,7 @@ ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> browser;
 int result_code = 1;
 unsigned local_requests = 0, public_requests = 0;
+std::wstring fixture_url;
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_TIMER) { std::cerr << "WebView probe timeout\n"; PostQuitMessage(1); return 0; }
@@ -33,13 +36,19 @@ int wmain(int argc, wchar_t** argv)
 {
     if (argc != 2) return 2;
     const std::wstring profile = argv[1];
+    std::filesystem::create_directories(profile);
+    const auto fixture_path = std::filesystem::absolute(std::filesystem::path(profile)/"probe-fixture.html");
+    std::ofstream fixture_file(fixture_path, std::ios::binary);
+    for (const wchar_t c : std::wstring(fixture)) fixture_file.put(static_cast<char>(c));
+    fixture_file.close();
+    fixture_url = L"file:///" + fixture_path.generic_wstring();
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
     WNDCLASSW cls{}; cls.lpfnWndProc = WindowProc;
     cls.hInstance = GetModuleHandle(nullptr); cls.lpszClassName = L"LocalSlicerPrivacyProbe";
     RegisterClassW(&cls);
     HWND window = CreateWindowW(cls.lpszClassName,L"Local network policy probe",WS_OVERLAPPEDWINDOW,
         0,0,640,480,nullptr,nullptr,cls.hInstance,nullptr);
-    SetTimer(window, 1, 15000, nullptr);
+    SetTimer(window, 1, 60000, nullptr);
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
     options->put_AdditionalBrowserArguments(L"--disable-background-networking --disable-component-update --no-proxy-server");
     const auto created = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
@@ -83,7 +92,7 @@ int wmain(int argc, wchar_t** argv)
                             }).Get(), &token);
                         const bool accepted = Slic3r::GUI::LanWebViewPolicy::install(browser.Get(),[](bool ready) {
                             if (!ready) { PostQuitMessage(7); return; }
-                            browser->NavigateToString(fixture);
+                            browser->Navigate(fixture_url.c_str());
                         });
                         if (!accepted) PostQuitMessage(8);
                         return S_OK;

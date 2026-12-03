@@ -82,6 +82,16 @@ inline bool is_local_http_url(std::string_view url)
     return true;
 }
 
+inline std::string normalize_local_web_url(std::string_view url)
+{
+    // wxWidgets callers supply native Windows drive paths as well as URLs.
+    if (url.size() >= 3 &&
+        ((url[0] >= 'a' && url[0] <= 'z') || (url[0] >= 'A' && url[0] <= 'Z')) &&
+        url[1] == ':' && url[2] == '/')
+        return std::string("file:///") + std::string(url);
+    return std::string(url);
+}
+
 inline bool is_local_web_url(std::string_view url)
 {
     if (url == "about:blank" || url.empty()) return true;
