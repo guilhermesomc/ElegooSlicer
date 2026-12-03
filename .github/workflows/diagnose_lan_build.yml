@@ -1,0 +1,42 @@
+name: Inspect LAN Windows build
+on:
+  push:
+    branches: ['codex/lan-build-diagnostics']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read fresh compiler progress and errors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import os, urllib.request, urllib.parse, json, time
+          class SafeRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
+                  if urllib.parse.urlsplit(newurl).hostname!='api.github.com': redirected.remove_header('Authorization')
+                  return redirected
+          opener=urllib.request.build_opener(SafeRedirect())
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions/jobs/144505082067'
+          request=urllib.request.Request(base+'?check='+str(time.time_ns()),headers=headers)
+          job=json.load(opener.open(request,timeout=30))
+          print('Job:',job['status'],job['conclusion'])
+          try:
+              request=urllib.request.Request(base+'/logs?check='+str(time.time_ns()),headers=headers)
+              log=opener.open(request,timeout=60).read().decode('utf-8',errors='replace')
+              lines=log.splitlines()
+              errors=[line for line in lines if any(word in line for word in ['error C','fatal error','CMake Error','error MSB','Traceback','##[error]'])]
+              print('Log bytes:',len(log))
+              print('ERRORS:',*errors[-40:],sep='\n')
+              print('TAIL:',*lines[-70:],sep='\n')
+          except Exception as error:
+              print('Current log unavailable:',str(error))
+          PY
+
