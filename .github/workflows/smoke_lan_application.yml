@@ -1,0 +1,77 @@
+name: Smoke test installed LAN slicer
+on:
+  push:
+    branches: ['codex/lan-installer-check']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  await-installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      source_run: ${{ steps.wait.outputs.source_run }}
+    steps:
+      - id: wait
+        name: Wait for a verified installer from either build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import json,os,time,urllib.request
+          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          candidates={47176646084:'f8a3cf7eab13005cc49da782d6ec4c333c74894d',47188072184:'d5d50a7e8d20a5212eed2802a006ad9ce93161e0'}
+          def get(path):
+              return json.load(urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=30))
+          previous=None
+          for attempt in range(150):
+              states=[]
+              for run,head in candidates.items():
+                  info=get('/actions/runs/'+str(run)+'?check='+str(time.time_ns()))
+                  if info['head_sha'] != head: raise SystemExit('Build identity mismatch')
+                  artifacts=get('/actions/runs/'+str(run)+'/artifacts')['artifacts']
+                  if any(a['name']=='LocalSlicerLAN-1.5.3.5-Windows-x64' and not a['expired'] for a in artifacts):
+                      with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('source_run='+str(run)+'\n')
+                      print('Verified installer available from run',run,flush=True)
+                      raise SystemExit(0)
+                  states.append((run,info['status'],info['conclusion']))
+              if states != previous: print('Build states',states,flush=True); previous=states
+              if all(state[1]=='completed' for state in states): raise SystemExit('Both builds ended without an installer')
+              time.sleep(45)
+          raise SystemExit('Timed out waiting for an installer')
+          PY
+  installed-slicing:
+    needs: await-installer
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: LocalSlicerLAN-1.5.3.5-Windows-x64
+          path: installer-download
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.await-installer.outputs.source_run }}
+      - name: Install the finished slicer
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP 'LocalSlicerLAN'
+          $installer = (Resolve-Path installer-download/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe).Path
+          $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Installation failed' }
+          "SLICER_EXE=$installRoot/local-slicer-lan.exe" >> $env:GITHUB_ENV
+      - name: Slice a cube offline with CC2 presets
+        run: python packaging/smoke_installed_slicing.py "$env:SLICER_EXE"
+      - name: Keep slicing verification output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalSlicerLAN-slicing-verification
+          path: smoke/
+          retention-days: 7
