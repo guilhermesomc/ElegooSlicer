@@ -2,6 +2,8 @@ name: Inspect LAN Windows build
 on:
   push:
     branches: ['codex/lan-build-diagnostics']
+  pull_request:
+    branches: ['codex/lan-only-1.5.3.5']
   workflow_dispatch:
 permissions:
   actions: read
