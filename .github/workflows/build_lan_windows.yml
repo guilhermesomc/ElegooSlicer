@@ -136,6 +136,8 @@ jobs:
           if ($bad) { $bad | ForEach-Object { Write-Host $_.FullName }; throw 'Excluded cloud library in installation stage' }
           $imports = & dumpbin /DEPENDENTS build-lan/stage/ElegooSlicer.dll
           if ($LASTEXITCODE -or ($imports -match '(agora|aosl|sentry|crashpad).*\.dll')) { throw 'Application imports an excluded cloud library' }
+      - name: Verify command-line startup
+        run: python packaging/verify_startup.py build-lan/stage/local-slicer-lan.exe build-lan/help.txt
       - name: Test local network policies
         shell: pwsh
         run: |
@@ -152,11 +154,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python packaging/prepare_installer.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & 'C:/Program Files (x86)/NSIS/makensis.exe' packaging/lan-installer.nsi
+          & 'C:/Program Files (x86)/NSIS/makensis.exe' /INPUTCHARSET UTF8 packaging/lan-installer.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-FileHash build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe -Algorithm SHA256 | Format-List
-      - name: Verify command-line startup
-        run: python packaging/verify_startup.py build-lan/stage/local-slicer-lan.exe build-lan/help.txt
+          $hash = Get-FileHash build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe -Algorithm SHA256
+          "$($hash.Hash)  LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe" | Set-Content build-lan/SHA256SUMS.txt
+          $hash | Format-List
       - name: Test silent installation and safe uninstallation
         shell: pwsh
         run: |
@@ -168,6 +170,8 @@ jobs:
           if (-not (Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
           $rules = @(Get-NetFirewallRule -Group LocalSlicerLAN | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
           if ($rules.Count -ne 2 -or @($rules | Where-Object { $_.Action -ne 'Block' -or $_.Direction -ne 'Outbound' -or $_.Enabled -ne 'True' }).Count) { throw 'Expected application-specific firewall rules missing' }
+          python packaging/smoke_installed_slicing.py "$program"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $preserved = Join-Path $installRoot 'keep-user-file.txt'
           Set-Content -LiteralPath $preserved -Value 'Preserve user-created files during uninstall.'
           $process = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S', "_?=$installRoot" -WindowStyle Hidden -PassThru -Wait
@@ -183,6 +187,7 @@ jobs:
           path: |
             build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe
             build-lan/help.txt
+            build-lan/SHA256SUMS.txt
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -190,6 +195,8 @@ jobs:
           name: slicer-diagnostics
           path: |
             build-lan/**/*.log
+            build-lan/help.txt
+            smoke/
             build-lan/**/CMakeCache.txt
           retention-days: 7
 
