@@ -4381,22 +4381,7 @@ bool GUI_App::TryShowBeginnerGuideOnPreparePage()
 
 void GUI_App::ShowUserLogin(bool show, const std::string& provider)
 {
-    UserLoginView::ShowLoginDialog();
-
-    // // Show user Login Dialog for specified cloud
-    // if (show) {
-    //     try {
-    //         delete login_dlg;
-    //         auto cloud_agent = m_agent->get_cloud_agent(provider);
-    //         login_dlg        = new ZUserLogin(cloud_agent);
-    //         login_dlg->ShowModal();
-    //     } catch (std::exception &) {
-    //         ;
-    //     }
-    // } else {
-    //     if (login_dlg)
-    //         login_dlg->EndModal(wxID_OK);
-    // }
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 
@@ -5041,24 +5026,18 @@ void GUI_App::handle_script_message(std::string msg, const std::string& provider
 
 void GUI_App::request_model_download(wxString url)
 {
-    if (plater_) {
-        plater_->request_model_download(url);
-    }
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 //BBS download project by project id
 void GUI_App::download_project(std::string project_id)
 {
-    if (plater_) {
-        plater_->request_download_project(project_id);
-    }
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 void GUI_App::request_project_download(std::string project_id)
 {
-    if (!check_login()) return;
-
-    download_project(project_id);
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 void GUI_App::request_open_project(std::string project_id)
@@ -5497,28 +5476,7 @@ void GUI_App::check_message()
 
 void GUI_App::check_update(bool show_tips, int by_user)
 {
-    if (version_info.version_str.empty()) return;
-    if (version_info.url.empty()) return;
-
-    auto curr_version = Semver::parse(SLIC3R_VERSION);
-    auto remote_version = Semver::parse(version_info.version_str);
-    if (curr_version && remote_version && (*remote_version > *curr_version)) {
-        if (version_info.force_upgrade) {
-            wxGetApp().app_config->set_bool("force_upgrade", version_info.force_upgrade);
-            wxGetApp().app_config->set("upgrade", "force_upgrade", true);
-            wxGetApp().app_config->set("upgrade", "description", version_info.description);
-            wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
-            wxGetApp().app_config->set("upgrade", "url", version_info.url);
-            GUI::wxGetApp().enter_force_upgrade();
-        }
-        else {
-            GUI::wxGetApp().request_new_version(by_user);
-        }
-    } else {
-        wxGetApp().app_config->set("upgrade", "force_upgrade", false);
-        if (show_tips)
-            this->no_new_version();
-    }
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 void GUI_App::check_new_version(bool show_tips, int by_user)
@@ -6976,106 +6934,7 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
 
 void GUI_App::check_bundle_updates()
 {
-    if (!m_agent || !m_agent->is_user_login()) return;
-    auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-    if (!orca_agent) return;
-
-    BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: checking for bundle updates";
-
-    // Fetch all subscribed bundles from cloud
-    std::vector<std::pair<std::string, std::string>> subscribed_bundles;
-    std::vector<std::string> notfound;
-    std::vector<std::string> unauthorized;
-    int result = orca_agent->get_subscribed_bundles(&subscribed_bundles,notfound,unauthorized);
-
-    if (result != 0) {
-        BOOST_LOG_TRIVIAL(warning) << "check_bundle_updates: failed to fetch subscribed bundles, result=" << result;
-        return;
-    }
-
-    if(!notfound.empty())
-    {
-        for(auto& n : notfound)
-        {
-            std::string text = format(_L("Bundle %s is no longer available."), n);
-            wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
-        }
-    }
-    if(!unauthorized.empty())
-    {
-        for(auto& i : unauthorized)
-        {
-            std::string text = format(_L("Bundle %s access is unauthorized."), i);
-            wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
-        }
-    }
-
-    // Fetch presets for each bundle
-    std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> subscribed_bundle_presets;
-    std::map<std::string, BundleMetadata> subscribed_bundle_metadata;
-
-    for (const auto& bundle : subscribed_bundles) {
-        std::map<std::string, std::map<std::string, std::string>> presets;
-        BundleMetadata metadata;
-        int preset_result = orca_agent->get_shared_bundle(bundle.first, &presets, &metadata);
-
-        if (preset_result == 0) {
-            subscribed_bundle_presets[bundle.first] = presets;
-            subscribed_bundle_metadata[bundle.first] = metadata;
-        } else {
-            BOOST_LOG_TRIVIAL(warning) << "check_bundle_updates: Failed to get presets for bundle_id=" << bundle.first << ", result=" << preset_result;
-            // Continue with other bundles even if one fails
-        }
-    }
-
-    // Iterate through local bundles and check for updates
-    if (!preset_bundle) return;
-
-    int bundles_checked = 0;
-    int updates_available = 0;
-
-    for (auto& [bundle_id, local_metadata] : preset_bundle->bundles.m_bundles) {
-        // Only check subscribed bundles (those with UUID-style IDs from Orca Cloud)
-        // Skip external bundles (those with name+timestamp IDs)
-        if (!local_metadata.is_subscribed) {
-            continue;
-        }
-
-        // Find corresponding remote metadata
-        auto remote_it = subscribed_bundle_metadata.find(bundle_id);
-        if (remote_it == subscribed_bundle_metadata.end()) {
-            BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: bundle " << bundle_id << " not found in remote subscriptions";
-            continue;
-        }
-
-        const auto& remote_metadata = remote_it->second;
-
-        // Compare versions using Semver
-        auto local_version = Semver::parse(local_metadata.version);
-        auto remote_version = Semver::parse(remote_metadata.version);
-
-        if (!local_version || !remote_version) {
-            BOOST_LOG_TRIVIAL(warning) << "check_bundle_updates: failed to parse versions for bundle " << bundle_id
-                                       << " (local: " << local_metadata.version << ", remote: " << remote_metadata.version << ")";
-            continue;
-        }
-
-        bundles_checked++;
-
-        // Update the runtime-only flag if remote version is newer
-        if (remote_version > local_version) {
-            local_metadata.update_available = true;
-            updates_available++;
-            BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: bundle " << bundle_id << " (" << local_metadata.name
-                                    << ") has update available: local=" << local_metadata.version
-                                    << ", remote=" << remote_metadata.version;
-        } else {
-            local_metadata.update_available = false;
-        }
-    }
-
-    BOOST_LOG_TRIVIAL(info) << "check_bundle_updates: checked " << bundles_checked
-                            << " bundles, found " << updates_available << " updates available";
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 bool GUI_App::unsubscribe_bundle(const std::string& id)
@@ -7086,303 +6945,7 @@ bool GUI_App::unsubscribe_bundle(const std::string& id)
 
 void GUI_App::start_sync_user_preset(bool with_progress_dlg)
 {
-//ELEGOO: ElegooSlicer does not need this feature, temporarily disabled
-#if 0
-    if (app_config->get_stealth_mode())
-        return;
-
-    if (!m_agent || !m_agent->is_user_login()) return;
-    if(!m_agent->get_cloud_agent())
-        return;
-
-    // has already start sync
-    if (m_user_sync_token) return;
-
-    // Sync only when login
-    ProgressFn progressFn;
-    WasCancelledFn cancelFn;
-    std::function<void(bool)> finishFn;
-
-    BOOST_LOG_TRIVIAL(info) << "start_sync_service...";
-    // BBS
-    m_user_sync_token.reset(new int(0));
-    if (with_progress_dlg) {
-        // Mark a manual progress dialog as active so restart_sync_user_preset() ignores
-        // repeat triggers while it is on screen (prevents stacking modal dialogs).
-        m_sync_user_preset_dlg_active = true;
-        auto dlg = new ProgressDialog(_L("Loading"), "", 100, this->mainframe, wxPD_AUTO_HIDE | wxPD_APP_MODAL | wxPD_CAN_ABORT);
-        dlg->Update(0, _L("Loading user preset"));
-        progressFn = [this, dlg](int percent) {
-            CallAfter([=]{
-                dlg->Update(percent, _L("Loading user preset"));
-            });
-        };
-        cancelFn = [this, dlg, t = std::weak_ptr<int>(m_user_sync_token)]() {
-            return is_closing() || dlg->WasCanceled() || t.expired();
-        };
-        finishFn = [this, dlg](bool) {
-            // Clear the guard together with destroying the dialog, on the GUI thread, so the
-            // next manual sync is allowed exactly once this dialog leaves the screen.
-            CallAfter([=]{ dlg->Destroy(); m_sync_user_preset_dlg_active = false; });
-        };
-    }
-    else {
-        finishFn = [](bool) {}; // reload_settings() is now triggered from the background thread
-        cancelFn = [this, t = std::weak_ptr<int>(m_user_sync_token)]() {
-            return is_closing() || t.expired();
-        };
-    }
-
-    Bind(EVT_UPDATE_PRESET_BUNDLE,&GUI_App::update_single_bundle,this);
-
-    m_sync_update_thread = Slic3r::create_thread(
-        [this, progressFn, cancelFn, finishFn, t = std::weak_ptr<int>(m_user_sync_token)] {
-            // finishFn tears down the progress dialog (and clears the re-entrancy guard), so it
-            // must run on every exit path — otherwise an early bail-out would leak the modal
-            // dialog and leave the guard stuck, blocking all later manual syncs.
-            if (!m_agent) { finishFn(false); return; }
-
-            // One-time scan for orphaned .info files left over from offline deletions; queues HTTP DELETEs.
-            scan_orphaned_info_files();
-            process_delete_presets();
-
-            // get setting list, update setting list
-            std::string version = preset_bundle->get_vendor_profile_version(PresetBundle::ORCA_DEFAULT_BUNDLE).to_string();
-
-            // run check_and_fix_user_presets_syncinfo once before syncing to make sure all presets have correct sync_info
-            // So that we can sync presets that are migrated from old version or users manually put preset files in preset folder
-            preset_bundle->check_and_fix_user_presets_syncinfo(m_agent->get_user_id());
-
-            int ret = m_agent->get_setting_list2(version, [this](auto info) {
-                auto type = info[BBL_JSON_KEY_TYPE];
-                auto name = info[BBL_JSON_KEY_NAME];
-                auto setting_id = info[BBL_JSON_KEY_SETTING_ID];
-                auto update_time_str = info[ORCA_JSON_KEY_UPDATE_TIME];
-                long long update_time = 0;
-                if (!update_time_str.empty())
-                    update_time = std::atoll(update_time_str.c_str());
-                if (type == "filament") {
-                    return preset_bundle->filaments.need_sync(name, setting_id, update_time);
-                } else if (type == "print") {
-                    return preset_bundle->prints.need_sync(name, setting_id, update_time);
-                } else if (type == "printer") {
-                    return preset_bundle->printers.need_sync(name, setting_id, update_time);
-                } else {
-                    return true;
-                }
-            }, progressFn, cancelFn);
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " get_setting_list2 ret = " << ret << " m_is_closing = " << m_is_closing;
-
-            finishFn(ret == 0);
-
-            if (ret == 0 && m_agent && !t.expired())
-                reload_settings();
-
-            // For orca specific syncing
-            auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(m_agent->get_cloud_agent());
-            int tick_tock = -1, sync_count = 0; // tick_tock = -1 to immediately run sync the frist time this thread runs
-            std::vector<Preset> presets_to_sync;
-            std::vector<std::pair<std::string, std::string>> bundles_to_sync;
-            std::unordered_set<std::string> bundles_synced;
-
-            std::unordered_set<std::string> known_available_updates;
-
-            bool update_available = false;
-            // Sync once immediately, then every 60 seconds.
-            while (!t.expired()) {
-                ++tick_tock;
-                // Sync once immediately, then every 60s, or right away when a force-push asked for it.
-                if (tick_tock % 120 == 0 || m_sync_user_presets_now.exchange(false, std::memory_order_acq_rel)) {
-                    tick_tock = 0;
-                    if (m_agent) {
-                        if (!m_agent->is_user_login()) {
-                            continue;
-                        }
-                        //sync preset
-                        if (!preset_bundle) continue;
-
-                        int total_count = 0;
-                        sync_count = preset_bundle->prints.get_user_presets(preset_bundle, presets_to_sync);
-
-                        auto sync_with_lock = [this](Preset& preset) {
-                            bool force = false;
-                            {
-                                std::scoped_lock lock(conflict_ids_mutex);
-                                auto it = std::find_if(m_pending_conflict_setting_ids.begin(), m_pending_conflict_setting_ids.end(),
-                                                [&preset](const std::string& id) { return id == preset.setting_id; });
-                                if (it != m_pending_conflict_setting_ids.end()) {
-                                    force = true;
-                                    m_pending_conflict_setting_ids.erase(it);
-                                }
-                            }
-                            sync_preset(&preset, force);
-                        };
-
-                        if (sync_count > 0) {
-                            for (Preset& preset : presets_to_sync) {
-                                sync_with_lock(preset);
-                                boost::this_thread::sleep_for(boost::chrono::milliseconds(100));
-                            }
-                        }
-                        total_count += sync_count;
-
-                        sync_count = preset_bundle->filaments.get_user_presets(preset_bundle, presets_to_sync);
-                        if (sync_count > 0) {
-                            for (Preset& preset : presets_to_sync) {
-                                sync_with_lock(preset);
-                                boost::this_thread::sleep_for(boost::chrono::milliseconds(100));
-                            }
-                        }
-                        total_count += sync_count;
-
-                        sync_count = preset_bundle->printers.get_user_presets(preset_bundle, presets_to_sync);
-                        if (sync_count > 0) {
-                            for (Preset& preset : presets_to_sync) {
-                                sync_with_lock(preset);
-                                boost::this_thread::sleep_for(boost::chrono::milliseconds(100));
-                            }
-                        }
-                        total_count += sync_count;
-
-                        if (total_count == 0) {
-                            CallAfter([this] {
-                                if (!is_closing())
-                                    plater()->get_notification_manager()->close_notification_of_type(NotificationType::BBLUserPresetExceedLimit);
-                            });
-                        }
-
-                        process_delete_presets();
-                    }
-
-                    // sync subscribed bundles, if orca
-                    if (orca_agent)
-                    {
-                        bundles_to_sync.clear();
-                        bundles_synced.clear();
-                        std::vector<std::string> not_found;
-                        std::vector<std::string> unauthorized;
-                        
-                        int result = orca_agent->get_subscribed_bundles(&bundles_to_sync, not_found, unauthorized);
-                        if (result != 0) {
-                            BOOST_LOG_TRIVIAL(warning) << "start_sync_user_preset: failed to fetch subscribed bundles, result=" << result;
-                            continue;
-                        }
-
-                        if(!not_found.empty())
-                        {
-                            for(auto& n : not_found)
-                            {
-                                std::string text = format(_L("Bundle %s is no longer available."), n);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
-                            }
-                        }
-                        if(!unauthorized.empty())
-                        {
-                            for(auto& i : unauthorized)
-                            {
-                                std::string text = format(_L("Bundle %s access is unauthorized."), i);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
-                                preset_bundle->bundles.ReadLock();
-                                if(preset_bundle->bundles.m_bundles.find(i) != preset_bundle->bundles.m_bundles.end())
-                                {
-                                    preset_bundle->bundles.m_bundles[i].unauthorized = true;
-                                }
-                                preset_bundle->bundles.ReadUnlock();
-                            }
-                        }
-                        
-                            // Iterate over the bundles, and update/create
-                        for (const auto& bundle_entry : bundles_to_sync) {
-                            bundles_synced.insert(bundle_entry.first);
-                            // Sync each bundle individually
-                            // if(!preset_bundle->bundles.pauseReads.load()) // if pause is true we will skip updating this frame altogether
-                            // {
-                            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : Update thread syncing bundles";
-                            int res = sync_bundle(bundle_entry.first, bundle_entry.second);
-
-                            const std::string known_update_key = bundle_entry.first + ":" + bundle_entry.second;
-                            if (res == 1 && known_available_updates.insert(known_update_key).second) {
-                                update_available = true;
-                            }
-
-                            // }
-                            // Small delay between bundle syncs to avoid overwhelming the server
-                            boost::this_thread::sleep_for(boost::chrono::milliseconds(100));
-                        }
-
-                        if (update_available) {
-                            wxGetApp()
-                                .plater()
-                                ->get_notification_manager()
-                                ->push_notification(NotificationType::CustomNotification,
-                                                    NotificationManager::NotificationLevel::RegularNotificationLevel, "There is an update available. Open the preset bundle dialog to update it.");
-
-                            update_available = false;
-                        }
-                        
-                        std::vector<BundleMetadata> to_delete;
-                        preset_bundle->bundles.ReadLock();
-                        for (const auto& [id, bundle] : preset_bundle->bundles.m_bundles) {                                                                                                                                                    
-                            if (bundle.bundle_type != BundleType::Subscribed)                                                                                                                                                                                         
-                                continue;                                                                                                                                                                                                      
-                            if (bundles_synced.find(id) != bundles_synced.end())                                                                                                                                                               
-                                continue;
-                            if(bundle.unauthorized && bundle.is_subscribed)
-                                continue;
-                            
-                            to_delete.push_back(bundle);
-                        }
-                        preset_bundle->bundles.ReadUnlock();  
-
-                        bool has_deletion = false;
-                        for (const auto& bundle : to_delete) {
-
-                            // Delete the presets first (force=true: bundle presets have is_from_bundle=true)
-                            for (auto printer : bundle.printer_presets)
-                                preset_bundle->printers.delete_preset(printer, true);
-                            for (auto filament : bundle.filament_presets)
-                                preset_bundle->filaments.delete_preset(filament, true);
-                            for (auto print : bundle.print_presets)
-                                preset_bundle->prints.delete_preset(print, true);
-
-                            // Delete the bundle folder and bundle
-                            fs::path bundle_folder = fs::path(bundle.path.c_str()).parent_path();
-                            boost::system::error_code ec;
-                            boost::filesystem::remove_all(bundle_folder, ec);
-
-                            preset_bundle->bundles.WriteLock();
-                            preset_bundle->bundles.m_bundles.erase(bundle.id);
-                            preset_bundle->bundles.WriteUnlock();
-
-                            std::string text = format(_L("%s has been removed."), bundle.name);
-                            wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
-                            has_deletion = true;
-                        }
-
-                        // Update UI on main thread after deletion
-                        if (has_deletion)
-                            CallAfter([this]() {
-                                if (!is_closing() && preset_bundle && mainframe) {
-                                    // update_compatible() ensures proper selection state after deletion
-                                    preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
-                                    preset_bundle->update_multi_material_filament_presets();
-                                    mainframe->update_side_preset_ui();
-
-                                    auto* evt = new wxCommandEvent(EVT_UPDATE_BUNDLE_COMPLETE);                                                                                                                                                       
-                                    // evt->SetString(wxString::FromUTF8(bundle_id));               
-                                    if (m_preset_bundle_dlg)                                                                                                                                                                                                                                                          
-                                        wxQueueEvent(m_preset_bundle_dlg, evt);                                                                                                                                                                                                                                       
-                                    else                                                                                                                                                                                                                                                                                 
-                                        delete evt;
-                                }
-                        });
-                    }
-                } else {
-                    boost::this_thread::sleep_for(boost::chrono::milliseconds(500));
-                }
-            }
-        });
-#endif
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 void GUI_App::stop_sync_user_preset()
@@ -9374,24 +8937,7 @@ bool GUI_App::config_wizard_startup()
 
 void GUI_App::check_updates(const bool verbose)
 {
-	PresetUpdater::UpdateResult updater_result;
-	try {
-		//updater_result = preset_updater->config_update(app_config->orig_version(), verbose ? PresetUpdater::UpdateParams::SHOW_TEXT_BOX : PresetUpdater::UpdateParams::SHOW_NOTIFICATION);
-		updater_result = preset_updater->config_update(app_config->orig_version(), PresetUpdater::UpdateParams::SHOW_TEXT_BOX);
-        if (updater_result == PresetUpdater::R_INCOMPAT_EXIT) {
-			mainframe->Close();
-		}
-		else if (updater_result == PresetUpdater::R_INCOMPAT_CONFIGURED) {
-            m_app_conf_exists = true;
-		}
-		else if (verbose && updater_result == PresetUpdater::R_NOOP) {
-			MsgNoUpdates dlg;
-			dlg.ShowModal();
-		}
-	}
-	catch (const std::exception & ex) {
-		show_error(nullptr, ex.what());
-	}
+    // Disabled in the LAN build: no accounts or online content/update services.
 }
 
 

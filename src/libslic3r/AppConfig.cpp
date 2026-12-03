@@ -107,11 +107,7 @@ std::string AppConfig::get_hms_host()
 
 bool AppConfig::get_stealth_mode()
 {
-    // always return true when user did not finish setup wizard yet
-    if (!get_bool("firstguide","finish")) {
-        return true;
-    }
-    return get_bool("stealth_mode");
+    return true; // Mandatory for this build; never a user-toggleable privacy guarantee.
 }
 
 bool AppConfig::get_hide_login_side_panel()
@@ -395,7 +391,7 @@ void AppConfig::set_defaults()
 
     // Elegoo
     if (get("stealth_mode").empty()) {
-        set_bool("stealth_mode", false);
+        set_bool("stealth_mode", true);
     }
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);

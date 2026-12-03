@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Find Sentry Native SDK (cross-platform crash reporting)
-find_package(sentry CONFIG REQUIRED)
+# LAN draft: removed crash reporting dependency.
 
 # Include dev-utils for encoding check and other utilities
 add_subdirectory(dev-utils)
@@ -178,9 +178,9 @@ if (NOT WIN32 AND NOT APPLE)
 endif ()
 
 target_link_libraries(ElegooSlicer libslic3r cereal::cereal)
-target_link_libraries(ElegooSlicer sentry::sentry)
+# LAN draft: removed crash reporting dependency.
 # Setup sentry crashpad_handler for all platforms
-elegooslicer_setup_sentry_handler(ElegooSlicer)
+# LAN draft: removed crash reporting dependency.
 
 # target_include_directories(ElegooSlicer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/slic3r)
 if (APPLE)
@@ -297,16 +297,7 @@ else ()
     
     # Copy Agora libraries for Linux
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_custom_command(TARGET ElegooSlicer POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_PREFIX_PATH}/bin/libaosl.so"
-                "$<TARGET_FILE_DIR:ElegooSlicer>/"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_PREFIX_PATH}/bin/libagora_rtm_sdk.so"
-                "$<TARGET_FILE_DIR:ElegooSlicer>/"
-            COMMENT "Copying Agora shared libraries to build directory"
-            VERBATIM
-        )
+        # LAN draft: cloud SDK deployment removed.
     endif()
     
     if (CMAKE_MACOSX_BUNDLE)
@@ -322,15 +313,7 @@ else ()
         # set(MACOSX_BUNDLE_COPYRIGHT "Copyright(C) 2022-2024 Li Jiang All Rights Reserved")
         
         # Copy Agora frameworks to app bundle
-        add_custom_command(TARGET ElegooSlicer POST_BUILD
-            COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:ElegooSlicer>/Frameworks/AgoraRtmKit.framework"
-            COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:ElegooSlicer>/Frameworks/aosl.framework"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:ElegooSlicer>/Frameworks"
-            COMMAND rsync -a "${CMAKE_PREFIX_PATH}/bin/AgoraRtmKit.framework" "$<TARGET_BUNDLE_CONTENT_DIR:ElegooSlicer>/Frameworks/"
-            COMMAND rsync -a "${CMAKE_PREFIX_PATH}/bin/aosl.framework" "$<TARGET_BUNDLE_CONTENT_DIR:ElegooSlicer>/Frameworks/"
-            COMMENT "Copying Agora frameworks to app bundle with symlinks preserved"
-            VERBATIM
-        )
+        # LAN draft: cloud SDK deployment removed.
         
         # # copy elegoo-link-service to MacOS folder
         # add_custom_command(TARGET ElegooSlicer POST_BUILD
@@ -378,11 +361,7 @@ else ()
     
     # Install Agora shared libraries for Linux
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        if (EXISTS "${CMAKE_PREFIX_PATH}/bin/libaosl.so")
-            install(FILES "${CMAKE_PREFIX_PATH}/bin/libaosl.so" DESTINATION "${CMAKE_INSTALL_BINDIR}")
-        endif()
-        if (EXISTS "${CMAKE_PREFIX_PATH}/bin/libagora_rtm_sdk.so")
-            install(FILES "${CMAKE_PREFIX_PATH}/bin/libagora_rtm_sdk.so" DESTINATION "${CMAKE_INSTALL_BINDIR}")
-        endif()
+
+
     endif()
 endif ()

@@ -38,81 +38,12 @@ UserNetworkManager::~UserNetworkManager() { uninit(); }
 
 void UserNetworkManager::init()
 {
-    BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::init";
-    // Only master instance initializes network components
-    if (!MultiInstanceCoordinator::getInstance()->isMaster()) {
-        BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::init: non-master, skip";
-        return;
-    }
-
-    std::lock_guard<std::recursive_mutex> lock(mInitMutex);
-    if (mIsInitialized.load(std::memory_order_acquire)) {
-        BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::init: already initialized";
-        return;
-    }
-    loadUserInfo();
-
-    mLoggedInElsewhereHandlerId = UserNetworkEvent::getInstance()->loggedInElsewhereChanged.connect(
-        [this](const UserLoggedInElsewhereEvent&) {
-            // Hold the lock across snapshot + invalidate so an in-flight token refresh
-            // cannot commit in between and cause the kick to be rejected as stale.
-            std::lock_guard<std::recursive_mutex> lock(mUserMutex);
-            BOOST_LOG_TRIVIAL(warning) << "UserNetworkManager: loggedInElsewhereChanged event received, user id: " << mUserInfo.userId;
-            const UserNetworkInfo snapshot = mUserInfo;
-            updateUserInfoLoginStatus(snapshot, LOGIN_STATUS_OFFLINE_INVALID_TOKEN);
-            mUserNetwork = nullptr;
-        });
-    mOnlineStatusChangedHandlerId = UserNetworkEvent::getInstance()->onlineStatusChanged.connect(
-        [this](const UserOnlineStatusChangedEvent& event) {
-            // May emit rapidly when the link flaps; offline uses warning for visibility at default warning filter.
-            if (event.isOnline) {
-                BOOST_LOG_TRIVIAL(info) << "UserNetworkManager: onlineStatusChanged, online, user id: " << getUserInfo().userId;
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << "UserNetworkManager: onlineStatusChanged, offline, user id: " << getUserInfo().userId;
-            }
-            if (!event.isOnline) {
-                updateUserInfoLoginStatus(getUserInfo(), LOGIN_STATUS_OFFLINE);
-            }
-        });
-    mIsInitialized.store(true, std::memory_order_release);
-    mRunning.store(true, std::memory_order_release);
-    mMonitorThread = std::thread([this]() { monitorUserNetwork(); });
-    BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::init: complete";
+    // No account state, credentials, or account-monitoring thread.
 }
 
 void UserNetworkManager::uninit()
 {
-    BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::uninit";
-    {
-        std::lock_guard<std::recursive_mutex> lock(mInitMutex);
-        if (!mIsInitialized.load(std::memory_order_acquire)) {
-            BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::uninit: not initialized, skip";
-            return;
-        }
-    }
-
-    if (mLoggedInElsewhereHandlerId != 0) {
-        UserNetworkEvent::getInstance()->loggedInElsewhereChanged.disconnect(mLoggedInElsewhereHandlerId);
-        mLoggedInElsewhereHandlerId = 0;
-    }
-    if (mOnlineStatusChangedHandlerId != 0) {
-        UserNetworkEvent::getInstance()->onlineStatusChanged.disconnect(mOnlineStatusChangedHandlerId);
-        mOnlineStatusChangedHandlerId = 0;
-    }
-
-    mRunning.store(false, std::memory_order_release);
-    if (mMonitorThread.joinable()) {
-        mMonitorThread.join();
-    }
-
-    {
-        std::lock_guard<std::recursive_mutex> lock(mInitMutex);
-        std::lock_guard<std::recursive_mutex> userLock(mUserMutex);
-        mUserInfo    = UserNetworkInfo();
-        mUserNetwork = nullptr;
-        mIsInitialized.store(false, std::memory_order_release);
-    }
-    BOOST_LOG_TRIVIAL(info) << "UserNetworkManager::uninit: complete";
+    // No account service is initialized.
 }
 
 PrinterNetworkResult<UserNetworkInfo> UserNetworkManager::getRtcToken()
@@ -373,68 +304,16 @@ void UserNetworkManager::checkUserAuthStatus(const UserNetworkInfo& requestUserI
 }
 UserNetworkInfo UserNetworkManager::getUserInfo()
 {
-    if (!MultiInstanceCoordinator::getInstance()->isMaster()) {
-        return IPCClient::getInstance()->getUserInfo();
-    }
-
-    std::lock_guard<std::recursive_mutex> userLock(mUserMutex);
-    UserNetworkInfo                       copy = mUserInfo;
-    copy.loginErrorMessage                     = getLoginErrorMessage(copy);
-    return copy;
+    return UserNetworkInfo{};
 }
 
 PrinterNetworkResult<bool> UserNetworkManager::logout()
 {
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
-
-    if (!MultiInstanceCoordinator::getInstance()->isMaster()) {
-        PrinterNetworkResult<bool> result = IPCClient::getInstance()->logout();
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": delegated to IPCClient (slave)";
-        return result;
-    }
-
-    std::lock_guard<std::recursive_mutex> lock(mUserMutex);
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": logout user" << "userInfo.userId=" << mUserInfo.userId
-    << "userInfo.username=" << mUserInfo.username << "nickname=" << mUserInfo.nickname
-    << ", region=" << mUserInfo.region << "language=" << mUserInfo.language
-    << ", loginStatus=" << mUserInfo.loginStatus;  
-
-    mUserInfo = UserNetworkInfo();
-    saveUserInfo(mUserInfo);
-    notifyUserInfoUpdated();
-    if (mUserNetwork) {
-        mUserNetwork->logout();
-        mUserNetwork = nullptr;
-    }
-
-    // request WAN printer list sync immediately
-    PrinterNetworkEvent::getInstance()->printerOnlineListChanged.emit(PrinterOnlineListChangedEvent());
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": complete (master)";
-
     return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::SUCCESS, true);
 }
 PrinterNetworkResult<bool> UserNetworkManager::login(const UserNetworkInfo& userInfo)
 {
-    if (!MultiInstanceCoordinator::getInstance()->isMaster()) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": delegate to IPCClient (slave), userId=" << userInfo.userId;
-        return IPCClient::getInstance()->login(userInfo);
-    }
-
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__
-                            << boost::format(": login user (master), user id: %1%, nickname: %2%, region: %3%, host type: %4%") %
-                                   userInfo.userId % userInfo.nickname % userInfo.region % userInfo.hostType;
-
-    std::lock_guard<std::recursive_mutex> lock(mUserMutex);
-    mUserInfo             = userInfo;
-    mUserInfo.loginStatus = LOGIN_STATUS_LOGIN_SUCCESS;
-
-    saveUserInfo(mUserInfo);
-    notifyUserInfoUpdated();
-    // Drop any stale network from a previous session.
-    mUserNetwork = nullptr;
-
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": complete (master), user id: " << userInfo.userId;
-    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::SUCCESS, true);
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED, false, "Accounts are disabled in the LAN build.");
 }
 
 std::shared_ptr<IUserNetwork> UserNetworkManager::getNetwork() const
@@ -1060,85 +939,11 @@ void UserNetworkManager::saveUserInfo(const UserNetworkInfo& userInfo)
 
 void UserNetworkManager::loadUserInfo()
 {
-    try {
-        fs::path    userDir = fs::path(Slic3r::data_dir()) / "user";
-        std::string jsonString;
-
-#if ELEGOO_INTERNAL_TESTING
-        fs::path path = userDir / "user_info.json";
-        if (fs::exists(path)) {
-            boost::nowide::ifstream file(path.string());
-            if (file.is_open()) {
-                nlohmann::json json;
-                file >> json;
-                file.close();
-                jsonString = json.dump();
-            }
-        }
-#else
-        fs::path path = userDir / "user_info";
-        if (fs::exists(path)) {
-            UserDataStorage storage(path.string());
-            jsonString = storage.load();
-        }
-#endif
-
-        if (jsonString.empty()) {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": no saved user info at " << path.string();
-            return;
-        }
-
-        nlohmann::json  json     = nlohmann::json::parse(jsonString);
-        UserNetworkInfo userInfo = convertJsonToUserNetworkInfo(json);
-
-        if (userInfo.userId.empty()) {
-            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": loaded user info but userId is empty, ignore";
-            return;
-        }
-
-        std::lock_guard<std::recursive_mutex> lock(mUserMutex);
-        // Persisted terminal statuses (INVALID_TOKEN/INVALID_USER) are kept so the
-        // user is reminded to re-login; everything else gets demoted to NOT_LOGIN
-        // until monitorUserNetwork validates the token.
-        if (userInfo.loginStatus != LOGIN_STATUS_OFFLINE_INVALID_TOKEN && userInfo.loginStatus != LOGIN_STATUS_OFFLINE_INVALID_USER) {
-            userInfo.loginStatus = LOGIN_STATUS_NOT_LOGIN;
-        }
-        mUserInfo = userInfo;
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__
-                                << boost::format(": loaded user info, user id: %1%, nickname: %2%, region: %3%, login status: %4%") %
-                                       mUserInfo.userId % mUserInfo.nickname % mUserInfo.region % mUserInfo.loginStatus;
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": failed to load user info: %1%") % e.what();
-    }
+    // Do not load vendor credentials.
 }
 
 bool UserNetworkManager::hasPersistedAccount()
 {
-    try {
-        fs::path    userDir = fs::path(Slic3r::data_dir()) / "user";
-        std::string jsonString;
-#if ELEGOO_INTERNAL_TESTING
-        fs::path path = userDir / "user_info.json";
-        if (fs::exists(path)) {
-            boost::nowide::ifstream file(path.string());
-            if (file.is_open()) {
-                nlohmann::json json;
-                file >> json;
-                jsonString = json.dump();
-            }
-        }
-#else
-        fs::path path = userDir / "user_info";
-        if (fs::exists(path)) {
-            jsonString = UserDataStorage(path.string()).load();
-        }
-#endif
-        if (jsonString.empty())
-            return false;
-        return !convertJsonToUserNetworkInfo(nlohmann::json::parse(jsonString)).userId.empty();
-    } catch (const std::exception&) {
-        return false;
-    }
     return false;
 }
 

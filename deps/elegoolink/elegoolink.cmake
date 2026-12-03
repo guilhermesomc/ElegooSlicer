@@ -37,7 +37,7 @@ endif()
 orcaslicer_add_cmake_project(elegoolink
 
     GIT_REPOSITORY      ${ELEGOOLINK_GIT_REPOSITORY}
-    GIT_TAG             origin/main
+    GIT_TAG             ec2d2269b588608a1b9ccb4ff9627ddb758ea482
     
     DEPENDS 
         dep_ixwebsocket 
@@ -49,9 +49,6 @@ orcaslicer_add_cmake_project(elegoolink
         -DBUILD_EXAMPLES=OFF
         -DBUILD_TESTS=OFF
         -DBUILD_SHARED_LIBS=OFF
-        -DENABLE_CLOUD_FEATURES=ON
-        -DAGORA_APP_ID=${AGORA_APP_ID}
-        -DELEGOO_CHINA_IOT_URL=${ELEGOO_CHINA_IOT_URL}
-        -DELEGOO_GLOBAL_IOT_URL=${ELEGOO_GLOBAL_IOT_URL}
+        -DENABLE_CLOUD_FEATURES=OFF
         -DELEGOO_INTERNAL_TESTING=${ELEGOO_INTERNAL_TESTING}
 )

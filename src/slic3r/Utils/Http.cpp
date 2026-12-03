@@ -1,3 +1,4 @@
+#include "LocalNetworkPolicy.hpp"
 #include "Http.hpp"
 
 #include <cstdlib>
@@ -523,6 +524,16 @@ std::string Http::priv::body_size_error()
 
 void Http::priv::http_perform()
 {
+    if (!LocalNetworkPolicy::is_local_http_url(url)) {
+        putFile.reset();
+        if (errorfn) errorfn(std::string(), "LAN build blocked a non-local HTTP destination.", 0);
+        return;
+    }
+    // Override proxy environment and block redirects before any transfer.
+    ::curl_easy_setopt(curl, CURLOPT_PROXY, "");
+    ::curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    ::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    ::curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 0L);
 	// Clear previous request data
 	headers.clear();
 	buffer.clear();
@@ -543,7 +554,7 @@ void Http::priv::http_perform()
 		}
 	}
 	
-	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+	::curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
 	::curl_easy_setopt(curl, CURLOPT_POSTREDIR, CURL_REDIR_POST_ALL);
 	::curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writecb);
 	::curl_easy_setopt(curl, CURLOPT_WRITEDATA, static_cast<void*>(this));
@@ -646,7 +657,7 @@ void Http::priv::http_perform()
 			}
 		}
 		//BBS check error http status code
-		else if (http_status >= 400) {
+		else if (http_status >= 300) {
 			if (errorfn) { errorfn(std::move(buffer), std::string(), http_status); }
 		}
 	}

@@ -1,3 +1,7 @@
+#include "../LocalNetworkPolicy.hpp"
+#ifdef ENABLE_CLOUD_FEATURES
+#error "LAN build requires elegoo-link without cloud support"
+#endif
 #include "ElegooLink.hpp"
 #include "PrinterNetworkEvent.hpp"
 #include "libslic3r/PrinterNetworkResult.hpp"
@@ -255,24 +259,9 @@ void ElegooLink::init(const std::string& region, std::string& iotUrl, const std:
     auto webDir = resources_dir();
     std::replace(webDir.begin(), webDir.end(), '\\', '/');
     cfg.local.staticWebPath = webDir + "/plugins/elegoolink/web";
-    cfg.cloud.staticWebPath = cfg.local.staticWebPath;
-    std::string caCertDir = resources_dir();
-    std::replace(caCertDir.begin(), caCertDir.end(), '\\', '/');
-    cfg.cloud.caCertPath = caCertDir + "/cert/cacert.pem"; // Use system default CA certs
-    cfg.cloud.rtmLogPath = data_dir() + "/log/rtm.log";
-
-    cfg.cloud.userAgent = build_cloud_user_agent();
-    cfg.cloud.region = region;
-    cfg.cloud.baseApiUrl = iotUrl;
     if (!elink::ElegooLink::getInstance().initialize(cfg)) {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": error initializing ElegooLink";
     }
-    // elink::SetRegionParams setRegionParams;
-    // setRegionParams.region = region;
-    // setRegionParams.baseUrl = iotUrl;
-    // setRegionParams.caCertPath = cfg.cloud.caCertPath;
-    // elink::ElegooLink::getInstance().setRegion(setRegionParams);
-
     std::string version = elink::ElegooLink::getInstance().getVersion();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": version: %s") % version;
     // Subscribe to ElegooLink events
@@ -324,33 +313,6 @@ void ElegooLink::init(const std::string& region, std::string& iotUrl, const std:
             PrinterNetworkEvent::getInstance()->eventRawChanged.emit(
                 PrinterEventRawEvent(event->rawData.printerId, event->rawData.rawData));
         });
-    // user network event(iot)
-    elink::ElegooLink::getInstance().subscribeEvent<elink::RtmMessageEvent>([&](const std::shared_ptr<elink::RtmMessageEvent>& event) {
-        UserNetworkEvent::getInstance()->rtmMessageChanged.emit(
-            UserRtmMessageEvent(event->message.printerId, event->message.message));
-    });
-    elink::ElegooLink::getInstance().subscribeEvent<elink::RtcTokenEvent>([&](const std::shared_ptr<elink::RtcTokenEvent>& event) {
-        UserNetworkInfo userInfo;
-        userInfo.userId             = event->token.userId;
-        userInfo.rtcToken           = event->token.rtcToken;
-        userInfo.rtcTokenExpireTime = event->token.rtcTokenExpireTime;
-        UserNetworkEvent::getInstance()->rtcTokenChanged.emit(UserRtcTokenEvent(userInfo));
-    });
-    elink::ElegooLink::getInstance().subscribeEvent<elink::LoggedInElsewhereEvent>(
-        [&](const std::shared_ptr<elink::LoggedInElsewhereEvent>& event) {
-            UserNetworkEvent::getInstance()->loggedInElsewhereChanged.emit(UserLoggedInElsewhereEvent());
-        });
-
-    elink::ElegooLink::getInstance().subscribeEvent<elink::OnlineStatusChangedEvent>(
-        [&](const std::shared_ptr<elink::OnlineStatusChangedEvent>& event) {
-            UserNetworkEvent::getInstance()->onlineStatusChanged.emit(UserOnlineStatusChangedEvent(event->isOnline));
-        });
-
-
-    elink::ElegooLink::getInstance().subscribeEvent<elink::PrinterListChangedEvent>(
-        [&](const std::shared_ptr<elink::PrinterListChangedEvent>& event) {
-            PrinterNetworkEvent::getInstance()->printerOnlineListChanged.emit(PrinterOnlineListChangedEvent());
-        });
     mIsInitialized.store(true, std::memory_order_release);
     BOOST_LOG_TRIVIAL(info) << "ElegooLink::init: complete (region=" << region << ")";
 }
@@ -386,6 +348,11 @@ std::string parseUnknownErrorMsg(PrinterNetworkErrorCode resultCode, const std::
 
 PrinterNetworkResult<PrinterNetworkInfo> ElegooLink::connectToPrinter(const PrinterNetworkInfo& printerNetworkInfo)
 {
+    if (printerNetworkInfo.networkType != NETWORK_TYPE_LAN ||
+        !LocalNetworkPolicy::is_local_host(printerNetworkInfo.host)) {
+        return PrinterNetworkResult<PrinterNetworkInfo>(PrinterNetworkErrorCode::INVALID_PARAMETER,
+            printerNetworkInfo, "Use a private numeric IPv4 printer address in the LAN build.");
+    }
     CHECK_INITIALIZED(printerNetworkInfo);
     PrinterNetworkErrorCode     resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
     elink::ConnectPrinterResult elinkResult;
@@ -439,53 +406,8 @@ PrinterNetworkResult<PrinterNetworkInfo> ElegooLink::connectToPrinter(const Prin
 }
 PrinterNetworkResult<PrinterNetworkInfo> ElegooLink::bindWANPrinter(const PrinterNetworkInfo& printerNetworkInfo)
 {
-    CHECK_INITIALIZED(printerNetworkInfo);
-    PrinterNetworkErrorCode  resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
-    elink::BindPrinterResult elinkResult;
-    try {
-        elink::BindPrinterParams elinkParams;
-        elinkParams.name         = printerNetworkInfo.printerName;
-        std::string printerModel = printerNetworkInfo.printerModel;
-        if (boost::to_upper_copy(printerNetworkInfo.printerModel).find(boost::to_upper_copy(printerNetworkInfo.vendor)) !=
-            std::string::npos) {
-            printerModel = boost::algorithm::ireplace_first_copy(printerNetworkInfo.printerModel, printerNetworkInfo.vendor, "");
-        }
-        elinkParams.model        = boost::trim_copy(printerModel);
-        elinkParams.serialNumber = printerNetworkInfo.serialNumber;
-        elinkParams.pinCode      = printerNetworkInfo.pinCode;
-
-        if (printerNetworkInfo.authMode == PRINTER_AUTH_MODE_PASSWORD) {
-            elinkParams.authMode = "basic";
-        } else if (printerNetworkInfo.authMode == PRINTER_AUTH_MODE_ACCESS_CODE) {
-            elinkParams.authMode = "accessCode";
-        } else if (printerNetworkInfo.authMode == PRINTER_AUTH_MODE_PIN_CODE) {
-            elinkParams.authMode = "pinCode";
-        } else {
-            elinkParams.authMode = "";
-        }
-
-        elinkResult = elink::ElegooLink::getInstance().bindPrinter(elinkParams);
-        resultCode  = parseElegooResult(elinkResult.code);
-        if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-            if (elinkResult.data.has_value() && elinkResult.data.value().bindResult) {
-                PrinterNetworkInfo boundInfo = printerNetworkInfo;
-                PrinterNetworkInfo resBoundInfo = convertFromElegooPrinterInfo(elinkResult.data.value().printerInfo);
-                boundInfo.serialNumber = resBoundInfo.serialNumber;
-                boundInfo.printerId = resBoundInfo.printerId;
-                boundInfo.printerName = resBoundInfo.printerName;
-                boundInfo.protocolVersion = resBoundInfo.protocolVersion;
-                boundInfo.firmwareVersion = resBoundInfo.firmwareVersion;
-                boundInfo.mainboardId = resBoundInfo.mainboardId;
-                boundInfo.webUrl = resBoundInfo.webUrl;
-                return PrinterNetworkResult<PrinterNetworkInfo>(resultCode, boundInfo,
-                                                                parseUnknownErrorMsg(resultCode, elinkResult.message));
-            }
-        }
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": exception: %s") % e.what();
-        resultCode = PrinterNetworkErrorCode::PRINTER_NETWORK_EXCEPTION;
-    }
-    return PrinterNetworkResult<PrinterNetworkInfo>(resultCode, printerNetworkInfo, parseUnknownErrorMsg(resultCode, elinkResult.message));
+    return PrinterNetworkResult<PrinterNetworkInfo>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        printerNetworkInfo, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::disconnectFromPrinter(const std::string& printerId)
@@ -508,30 +430,14 @@ PrinterNetworkResult<bool> ElegooLink::disconnectFromPrinter(const std::string& 
 
 PrinterNetworkResult<bool> ElegooLink::unbindWANPrinter(const std::string& serialNumber)
 {
-    CHECK_INITIALIZED(false);
-    PrinterNetworkErrorCode    resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
-    elink::VoidResult          elinkResult;
-    elink::UnbindPrinterParams params;
-    params.serialNumber = serialNumber;
-    elinkResult         = elink::ElegooLink::getInstance().unbindPrinter(params);
-    resultCode          = parseElegooResult(elinkResult.code);
-    return PrinterNetworkResult<bool>(resultCode, resultCode == PrinterNetworkErrorCode::SUCCESS,
-                                      parseUnknownErrorMsg(resultCode, elinkResult.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::setRegion(const std::string& region, const std::string& iotUrl)
 {
-    CHECK_INITIALIZED(false);
-    elink::SetRegionParams params;
-    params.region  = region;
-    params.baseUrl = iotUrl;
-    std::string caCertDir = resources_dir();
-    std::replace(caCertDir.begin(), caCertDir.end(), '\\', '/');
-    params.caCertPath      =  caCertDir + "/cert/cacert.pem"; // Use system default CA certs
-    elink::VoidResult       elinkResult = elink::ElegooLink::getInstance().setRegion(params);
-    PrinterNetworkErrorCode resultCode  = parseElegooResult(elinkResult.code);
-    return PrinterNetworkResult<bool>(resultCode, resultCode == PrinterNetworkErrorCode::SUCCESS,
-                                      parseUnknownErrorMsg(resultCode, elinkResult.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<std::vector<PrinterNetworkInfo>> ElegooLink::discoverPrinters()
@@ -983,35 +889,8 @@ PrinterNetworkResult<PrinterPrintTaskResponse> ElegooLink::getPrintTaskList(cons
 
 PrinterNetworkResult<PrinterExceptionResponse> ElegooLink::getExceptionList(const std::string& printerId, int pageNumber, int pageSize)
 {
-    PrinterExceptionResponse exceptionResponse;
-    exceptionResponse.total = 0;
-    exceptionResponse.exceptionList.clear();
-
-    CHECK_INITIALIZED(exceptionResponse);
-
-    PrinterNetworkErrorCode       resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
-    elink::GetExceptionListParams params;
-    params.printerId  = printerId;
-    params.pageNumber = pageNumber;
-    params.pageSize   = pageSize;
-    auto elinkResult  = elink::ElegooLink::getInstance().getExceptionList(params);
-    resultCode        = parseElegooResult(elinkResult.code);
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        if (elinkResult.hasData()) {
-            exceptionResponse.total = elinkResult.value().total;
-            for (const auto& exceptionDetail : elinkResult.value().exceptionList) {
-                PrinterExceptionDetail detail;
-                detail.id    = exceptionDetail.Id;
-                detail.refId = exceptionDetail.refId;
-                detail.code  = exceptionDetail.code;
-                detail.level = exceptionDetail.level;
-                detail.time  = exceptionDetail.time;
-                exceptionResponse.exceptionList.push_back(detail);
-            }
-        }
-    }
-    return PrinterNetworkResult<PrinterExceptionResponse>(resultCode, exceptionResponse,
-                                                          parseUnknownErrorMsg(resultCode, elinkResult.message));
+    return PrinterNetworkResult<PrinterExceptionResponse>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        PrinterExceptionResponse{}, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::deletePrintTasks(const std::string& printerId, const std::vector<std::string>& taskIds)
@@ -1028,48 +907,14 @@ PrinterNetworkResult<bool> ElegooLink::deletePrintTasks(const std::string& print
 
 PrinterNetworkResult<bool> ElegooLink::logout(const UserNetworkInfo& userInfo)
 {
-    CHECK_INITIALIZED(false);
-    elink::VoidResult       result     = elink::ElegooLink::getInstance().logout();
-    PrinterNetworkErrorCode resultCode = parseElegooResult(result.code);
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        return PrinterNetworkResult<bool>(resultCode, true);
-    }
-    return PrinterNetworkResult<bool>(resultCode, false, parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<UserNetworkInfo> ElegooLink::connectToIot(const UserNetworkInfo& userInfo)
 {
-    CHECK_INITIALIZED(userInfo);
-    elink::HttpCredential params;
-    params.userId                 = userInfo.userId;
-    params.accessToken            = userInfo.token;
-    params.refreshToken           = userInfo.refreshToken;
-    params.accessTokenExpireTime  = userInfo.accessTokenExpireTime;
-    params.refreshTokenExpireTime = userInfo.refreshTokenExpireTime;
-
-    UserNetworkInfo userInfoRet = userInfo;
-
-    elink::VoidResult       setHttpCredentialResult = elink::ElegooLink::getInstance().setHttpCredential(params);
-    PrinterNetworkErrorCode resultCode              = parseElegooResult(setHttpCredentialResult.code);
-
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        elink::GetUserInfoParams params;
-        elink::GetUserInfoResult userInfoResult = elink::ElegooLink::getInstance().getUserInfo(params);
-        resultCode                              = parseElegooResult(userInfoResult.code);
-        if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-            if (userInfoResult.hasData()) {
-                const auto& userInfoData = userInfoResult.value();
-                userInfoRet.userId       = userInfoData.userId;
-                userInfoRet.phone        = userInfoData.phone;
-                userInfoRet.email        = userInfoData.email;
-                userInfoRet.nickname     = userInfoData.nickName;
-                userInfoRet.avatar       = userInfoData.avatar;
-            } else {
-                resultCode = PrinterNetworkErrorCode::INVALID_USERNAME_OR_PASSWORD;
-            }
-        }
-    }
-    return PrinterNetworkResult<UserNetworkInfo>(resultCode, userInfoRet, parseUnknownErrorMsg(resultCode, setHttpCredentialResult.message));
+    return PrinterNetworkResult<UserNetworkInfo>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        UserNetworkInfo{}, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::updatePrinterName(const std::string& printerId, const std::string& printerName)
@@ -1090,105 +935,37 @@ PrinterNetworkResult<bool> ElegooLink::updatePrinterName(const std::string& prin
 
 PrinterNetworkResult<bool> ElegooLink::cancelBindPrinter(const std::string& serialNumber)
 {
-    CHECK_INITIALIZED(false);
-    PrinterNetworkErrorCode resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
-    elink::VoidResult              result;
-    elink::CancelBindPrinterParams params;
-    params.serialNumber = serialNumber;
-    result = elink::ElegooLink::getInstance().cancelBindPrinter(params);
-    resultCode = parseElegooResult(result.code);
-    return PrinterNetworkResult<bool>(resultCode, resultCode == PrinterNetworkErrorCode::SUCCESS,
-                                      parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }   
 PrinterNetworkResult<UserNetworkInfo> ElegooLink::getRtcToken()
 {
-    CHECK_INITIALIZED(UserNetworkInfo());
-    UserNetworkInfo          userInfo;
-    elink::GetRtcTokenResult result     = elink::ElegooLink::getInstance().getRtcToken();
-    PrinterNetworkErrorCode  resultCode = parseElegooResult(result.code);
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        if (result.hasData()) {
-            const auto& rtcTokenData    = result.value();
-            userInfo.userId             = rtcTokenData.userId;
-            userInfo.rtcToken           = rtcTokenData.rtcToken;
-            userInfo.rtcTokenExpireTime = rtcTokenData.rtcTokenExpireTime;
-        }
-    }
-    return PrinterNetworkResult<UserNetworkInfo>(resultCode, userInfo, parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<UserNetworkInfo>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        UserNetworkInfo{}, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<UserNetworkInfo> ElegooLink::refreshToken(const UserNetworkInfo& userInfo)
 {
-    CHECK_INITIALIZED(userInfo);
-    UserNetworkInfo       userInfoRet = userInfo;
-    elink::HttpCredential params;
-    params.userId                 = userInfo.userId;
-    params.refreshToken           = userInfo.refreshToken;
-    params.accessToken            = userInfo.token;
-    params.accessTokenExpireTime  = userInfo.accessTokenExpireTime;
-    params.refreshTokenExpireTime = userInfo.refreshTokenExpireTime;
-
-    elink::BizResult<elink::HttpCredential> httpCredentialResult = elink::ElegooLink::getInstance().refreshHttpCredential(params);
-    PrinterNetworkErrorCode                 resultCode           = parseElegooResult(httpCredentialResult.code);
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        if (httpCredentialResult.hasData() && userInfo.userId == httpCredentialResult.value().userId) {
-            elink::HttpCredential httpCredential = httpCredentialResult.value();
-            userInfoRet.token                    = httpCredential.accessToken;
-            userInfoRet.refreshToken             = httpCredential.refreshToken;
-            userInfoRet.accessTokenExpireTime    = httpCredential.accessTokenExpireTime;
-            userInfoRet.refreshTokenExpireTime   = httpCredential.refreshTokenExpireTime;
-        } else {
-            resultCode = PrinterNetworkErrorCode::PRINTER_NETWORK_INVALID_DATA;
-        }
-    }
-
-    return PrinterNetworkResult<UserNetworkInfo>(resultCode, userInfoRet, parseUnknownErrorMsg(resultCode, httpCredentialResult.message));
+    return PrinterNetworkResult<UserNetworkInfo>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        UserNetworkInfo{}, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::sendRtmMessage(const std::string& printerId, const std::string& message)
 {
-    CHECK_INITIALIZED(false);
-    elink::SendRtmMessageParams params;
-    params.printerId                   = printerId;
-    params.message                     = message;
-    elink::VoidResult       result     = elink::ElegooLink::getInstance().sendRtmMessage(params);
-    PrinterNetworkErrorCode resultCode = parseElegooResult(result.code);
-    return PrinterNetworkResult<bool>(resultCode, resultCode == PrinterNetworkErrorCode::SUCCESS,
-                                      parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<std::vector<LicenseExpiredDevice>> ElegooLink::getLicenseExpiredDevices()
 {
-    CHECK_INITIALIZED(std::vector<LicenseExpiredDevice>());
-
-    elink::GetLicenseExpiredDevicesResult result = elink::ElegooLink::getInstance().getLicenseExpiredDevices();
-    PrinterNetworkErrorCode resultCode = parseElegooResult(result.code);
-    
-    std::vector<LicenseExpiredDevice> devices;
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS && result.hasData()) {
-        for (const auto& device : result.value().devices) {
-            LicenseExpiredDevice licenseDevice;
-            licenseDevice.serialNumber = device.serialNumber;
-            licenseDevice.status = device.status;
-            devices.push_back(licenseDevice);
-        }
-    }
-    
-    return PrinterNetworkResult<std::vector<LicenseExpiredDevice>>(resultCode, devices,
-                                      parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<std::vector<LicenseExpiredDevice>>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        std::vector<LicenseExpiredDevice>{}, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::renewLicense(const std::string& serialNumber)
 {
-    CHECK_INITIALIZED(false);
-    
-    elink::RenewLicenseParams params;
-    params.serialNumber = serialNumber;
-    elink::RenewLicenseResult result = elink::ElegooLink::getInstance().renewLicense(params);
-    PrinterNetworkErrorCode resultCode = parseElegooResult(result.code);
-    
-    return PrinterNetworkResult<bool>(resultCode, resultCode == PrinterNetworkErrorCode::SUCCESS,
-                                      parseUnknownErrorMsg(resultCode, result.message));
+    return PrinterNetworkResult<bool>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        false, "Cloud services are unavailable in the LAN build.");
 }
 
 PrinterNetworkResult<bool> ElegooLink::refreshPrinterStatus(const std::string& printerId)
@@ -1206,26 +983,8 @@ PrinterNetworkResult<bool> ElegooLink::refreshPrinterStatus(const std::string& p
 
 PrinterNetworkResult<std::vector<PrinterNetworkInfo>> ElegooLink::getUserBoundPrinters()
 {
-    CHECK_INITIALIZED(std::vector<PrinterNetworkInfo>());
-
-    PrinterNetworkErrorCode         resultCode = PrinterNetworkErrorCode::UNKNOWN_ERROR;
-    std::vector<PrinterNetworkInfo> printers;
-
-    elink::GetPrinterListResult elinkResult;
-    elinkResult = elink::ElegooLink::getInstance().getPrinters();
-    resultCode  = parseElegooResult(elinkResult.code);
-    if (resultCode == PrinterNetworkErrorCode::SUCCESS) {
-        if (elinkResult.hasData()) {
-            for (const auto& printer : elinkResult.value().printers) {
-                if(printer.networkMode == elink::NetworkMode::LAN) {
-                    continue;
-                }
-                printers.push_back(convertFromElegooPrinterInfo(printer));
-            }
-        }
-    }
-    return PrinterNetworkResult<std::vector<PrinterNetworkInfo>>(resultCode, printers,
-                                                                 parseUnknownErrorMsg(resultCode, elinkResult.message));
+    return PrinterNetworkResult<std::vector<PrinterNetworkInfo>>(PrinterNetworkErrorCode::OPERATION_NOT_IMPLEMENTED,
+        std::vector<PrinterNetworkInfo>{}, "Cloud services are unavailable in the LAN build.");
 }
 
 } // namespace Slic3r

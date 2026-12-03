@@ -1,0 +1,122 @@
+name: Build LAN Windows
+
+on:
+  push:
+    branches: ['codex/lan-only-1.5.3.5']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lan-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 2
+
+jobs:
+  dependencies:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    outputs:
+      key: ${{ steps.key.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pin CMake
+        run: python -m pip install cmake==3.31.6
+      - name: Dependency key
+        id: key
+        shell: pwsh
+        run: '"value=lan-x64-v1-${{ hashFiles(''deps/**'', ''cmake/**'') }}" >> $env:GITHUB_OUTPUT'
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: deps/build-lan/ElegooSlicer_dep
+          key: ${{ steps.key.outputs.value }}
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: choco install strawberryperl nasm -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build LAN dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:Path += ';C:\Strawberry\perl\bin;C:\Program Files\NASM'
+          $prefix = "$env:GITHUB_WORKSPACE/deps/build-lan/ElegooSlicer_dep"
+          cmake -S deps -B deps/build-lan -G 'Visual Studio 17 2022' -A x64 "-DDESTDIR=$prefix" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build deps/build-lan --config Release --target deps --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: deps/build-lan/ElegooSlicer_dep
+          key: ${{ steps.key.outputs.value }}
+      - name: Verify cloud libraries absent
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem deps/build-lan/ElegooSlicer_dep -Recurse -File | Where-Object Name -Match 'agora|aosl|sentry|crashpad'
+          if ($bad) { $bad | Select-Object FullName; throw 'Cloud/crash libraries in LAN dependency prefix' }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: dependency-diagnostics
+          path: |
+            deps/build-lan/**/*.log
+            deps/build-lan/**/CMakeCache.txt
+          retention-days: 7
+
+  slicer:
+    needs: dependencies
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cmake==3.31.6
+      - uses: actions/cache/restore@v4
+        with:
+          path: deps/build-lan/ElegooSlicer_dep
+          key: ${{ needs.dependencies.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure and compile
+        shell: pwsh
+        run: |
+          $prefix = "$env:GITHUB_WORKSPACE/deps/build-lan/ElegooSlicer_dep/usr/local"
+          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$env:GITHUB_WORKSPACE/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-lan --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install build-lan --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload compilation checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAN-Windows-compilation-checkpoint
+          path: build-lan/stage/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: slicer-diagnostics
+          path: |
+            build-lan/**/*.log
+            build-lan/**/CMakeCache.txt
+          retention-days: 7

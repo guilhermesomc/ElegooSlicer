@@ -388,7 +388,7 @@ if (NOT OPENSSL_FOUND OR NOT CURL_FOUND)
 endif ()
 
 # Sentry Native SDK - Cross-platform crash reporting
-include(Sentry/Sentry.cmake)
+# LAN draft: no Sentry dependency.
 
 set(JPEG_PKG "")
 if (NOT JPEG_FOUND)
@@ -436,7 +436,7 @@ set(_dep_list
     ${OPENSSL_PKG}
     ${CURL_PKG}
     ${WXWIDGETS_PKG})
-list(APPEND _dep_list dep_Sentry)
+# LAN draft: no crash upload library.
 list(APPEND _dep_list
     dep_Cereal
     dep_Draco
