@@ -130,23 +130,8 @@ public:
      */
     static std::shared_ptr<ICloudServiceAgent> create_cloud_agent(const std::string& provider, const std::string& log_dir)
     {
-        if (provider == ORCA_CLOUD_PROVIDER) {
-            return std::make_shared<OrcaCloudServiceAgent>(log_dir);
-        } else if (provider == BBL_CLOUD_PROVIDER) {
-            auto& plugin = BBLNetworkPlugin::instance();
-            if (!plugin.is_loaded()) {
-                return nullptr;
-            }
-            if (!plugin.has_agent()) {
-                plugin.create_agent(log_dir);
-            }
-            if (!plugin.has_agent()) {
-                return nullptr;
-            }
-            return std::make_shared<BBLCloudServiceAgent>();
-        }
-        return nullptr;
-    }
+        return nullptr; // No cloud providers in Local Slicer LAN.
+}
 
 private:
     // Factory is not instantiable

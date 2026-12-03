@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <string>
 #include <string_view>
 
 namespace Slic3r { namespace LocalNetworkPolicy {
@@ -81,4 +82,23 @@ inline bool is_local_http_url(std::string_view url)
     return true;
 }
 
+inline bool is_local_web_url(std::string_view url)
+{
+    if (url == "about:blank" || url.empty()) return true;
+    if (url.substr(0, 5) == "data:" || url.substr(0, 5) == "blob:" ||
+        url.substr(0, 7) == "memory:" || url.substr(0, 4) == "bbl:" ||
+        url.substr(0, 5) == "wxfs:") return true;
+    if (url.substr(0, 7) == "file://") {
+        auto path = url.substr(7);
+        if (!path.empty() && path.front() == '/') path.remove_prefix(1);
+        return path.size() >= 3 &&
+            ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) &&
+            path[1] == ':' && path[2] == '/' && path.find('\\') == std::string_view::npos;
+    }
+    if (url.substr(0, 5) == "ws://")
+        return is_local_http_url(std::string("http://") + std::string(url.substr(5)));
+    if (url.substr(0, 6) == "wss://")
+        return is_local_http_url(std::string("https://") + std::string(url.substr(6)));
+    return is_local_http_url(url);
+}
 } } // namespace Slic3r::LocalNetworkPolicy

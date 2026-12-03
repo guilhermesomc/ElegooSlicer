@@ -19,6 +19,7 @@
 
 #ifdef __WIN32__
 #include <WebView2.h>
+#include "LanWebViewPolicy.hpp"
 #include <Shellapi.h>
 #include <slic3r/Utils/Http.hpp>
 #elif defined __linux__
@@ -45,66 +46,38 @@ webkit_javascript_result_unref              (WebKitJavascriptResult *js_result);
 #ifdef __WIN32__
 // Run Download and Install in another thread so we don't block the UI thread
 DWORD DownloadAndInstallWV2RT() {
-
-  int returnCode = 2; // Download failed
-  // Use fwlink to download WebView2 Bootstrapper at runtime and invoke installation
-  // Broken/Invalid Https Certificate will fail to download
-  // Use of the download link below is governed by the below terms. You may acquire the link
-  // for your use at https://developer.microsoft.com/microsoft-edge/webview2/. Microsoft owns
-  // all legal right, title, and interest in and to the WebView2 Runtime Bootstrapper
-  // ("Software") and related documentation, including any intellectual property in the
-  // Software. You must acquire all code, including any code obtained from a Microsoft URL,
-  // under a separate license directly from Microsoft, including a Microsoft download site
-  // (e.g., https://developer.microsoft.com/microsoft-edge/webview2/).
-  // HRESULT hr = URLDownloadToFileW(NULL, L"https://go.microsoft.com/fwlink/p/?LinkId=2124703",
-  //                               L".\\plugin\\MicrosoftEdgeWebview2Setup.exe", 0, 0);
-  fs::path target_file_path = (fs::temp_directory_path() / "MicrosoftEdgeWebview2Setup.exe");
-  bool downloaded = false;
-  Slic3r::Http::get("https://go.microsoft.com/fwlink/p/?LinkId=2124703")
-      .on_error([](std::string body, std::string error, unsigned http_status) {
-
-      })
-      .on_complete([&downloaded, target_file_path](std::string body, unsigned http_status) {
-        fs::fstream file(target_file_path, std::ios::out | std::ios::binary | std::ios::trunc);
-        file.write(body.c_str(), body.size());
-        file.flush();
-        file.close();
-
-        downloaded = true;
-      })
-      .perform_sync();
-  // Sleep for 1 second to wait for the buffer writen into disk
-  std::this_thread::sleep_for(1000ms);
-  if (downloaded) {
-    // Either Package the WebView2 Bootstrapper with your app or download it using fwlink
-    // Then invoke install at Runtime.
-    // Keep the path string alive for the duration of the ShellExecuteExW call;
-    // assigning .c_str() of a temporary directly would leave lpFile dangling.
-    const std::wstring installer_path = target_file_path.generic_wstring();
-    SHELLEXECUTEINFOW shExInfo = {0};
-    shExInfo.cbSize = sizeof(shExInfo);
-    shExInfo.fMask = SEE_MASK_NOCLOSEPROCESS;
-    shExInfo.hwnd = 0;
-    shExInfo.lpVerb = L"runas";
-    shExInfo.lpFile = installer_path.c_str();
-    shExInfo.lpParameters = L" /silent /install";
-    shExInfo.lpDirectory = 0;
-    shExInfo.nShow = 0;
-    shExInfo.hInstApp = 0;
-
-    if (ShellExecuteExW(&shExInfo)) {
-      WaitForSingleObject(shExInfo.hProcess, INFINITE);
-      returnCode = 0; // Install successfull
-    } else {
-      returnCode = 1; // Install failed
-    }
-  }
-  return returnCode;
+    return 2; // No runtime downloads or installer spawning.
 }
 
 class WebViewEdge : public wxWebViewEdge
 {
 public:
+    WebViewEdge()
+    {
+        Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent& event) {
+            m_privacyReady = Slic3r::GUI::LanWebViewPolicy::install(
+                static_cast<ICoreWebView2*>(GetNativeBackend()));
+            if (!m_privacyReady) {
+                wxLogError("The local web request filter could not start. Install a current Microsoft WebView2 runtime to use printer pages.");
+                return;
+            }
+            LoadURL(m_pendingLocalUrl);
+            event.Skip();
+        });
+    }
+    bool Create(wxWindow* parent, wxWindowID id, const wxString& url,
+                const wxPoint& pos, const wxSize& size, long style, const wxString& name) override
+    {
+        m_pendingLocalUrl = url;
+        return wxWebViewEdge::Create(parent, id, "about:blank", pos, size, style, name);
+    }
+    void LoadURL(const wxString& url) override
+    {
+        const auto encoded = url.ToUTF8();
+        if (!Slic3r::LocalNetworkPolicy::is_local_web_url(std::string(encoded.data()))) return;
+        m_pendingLocalUrl = url;
+        if (m_privacyReady) wxWebViewEdge::LoadURL(url);
+    }
     ~WebViewEdge(){
         // Clean up any registered script message handlers
         RemoveScriptMessageHandler("wx");
@@ -239,6 +212,8 @@ private:
         return target != nullptr;
     }
 
+    bool m_privacyReady = false;
+    wxString m_pendingLocalUrl = "about:blank";
     wxString pendingUserAgent;
     COREWEBVIEW2_PREFERRED_COLOR_SCHEME pendingColorScheme = COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO;
     bool m_focusForwardPending = true;
@@ -352,6 +327,7 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
         if (!additional_args.empty())
             additional_args += " ";
         additional_args += "--disable-gpu";
+        additional_args += " --no-proxy-server --disable-background-networking --disable-component-update --disable-domain-reliability --disable-breakpad --disable-crash-reporter";
         wxSetEnv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", additional_args);
         BOOST_LOG_TRIVIAL(info) << "WebView2: Set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="
                                 << additional_args.ToUTF8().data();
