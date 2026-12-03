@@ -1,59 +1,20 @@
-name: Inspect LAN Windows build
+name: Build LAN Windows with Ninja
 on:
   pull_request:
     branches: ['codex/lan-only-1.5.3.5']
   workflow_dispatch:
 permissions:
-  actions: read
   contents: read
+  actions: read
+concurrency:
+  group: lan-ninja-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 2
 jobs:
-  inspect:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - name: Read fresh compiler progress and errors
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python -u - <<'PY'
-          import os, urllib.request, urllib.parse, json, time, io, zipfile
-          class SafeRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
-                  if urllib.parse.urlsplit(newurl).hostname!='api.github.com': redirected.remove_header('Authorization')
-                  return redirected
-          opener=urllib.request.build_opener(SafeRedirect())
-          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
-          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions/jobs/144505082067'
-          request=urllib.request.Request(base+'?check='+str(time.time_ns()),headers=headers)
-          job=json.load(opener.open(request,timeout=30))
-          print('Job:',job['status'],job['conclusion'])
-          try:
-              request=urllib.request.Request(base+'/logs?check='+str(time.time_ns()),headers=headers)
-              log=opener.open(request,timeout=60).read().decode('utf-8',errors='replace')
-              lines=log.splitlines()
-              errors=[line for line in lines if any(word in line for word in ['error C','fatal error','CMake Error','error MSB','Traceback','##[error]'])]
-              print('Log bytes:',len(log))
-              print('ERRORS:',*errors[-40:],sep='\n')
-              print('TAIL:',*lines[-70:],sep='\n')
-          except Exception as error:
-              print('Current log unavailable:',str(error))
-              try:
-                  run='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions/runs/47176646084/logs?check='+str(time.time_ns())
-                  request=urllib.request.Request(run,headers=headers)
-                  payload=opener.open(request,timeout=60).read()
-                  with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-                      print('Run log entries:',archive.namelist()[:80])
-                      for name in archive.namelist():
-                          if 'slicer' in name.lower() and 'compile' in name.lower():
-                              text=archive.read(name).decode('utf-8',errors='replace')
-                              print(name,'TAIL:',text[-10000:])
-              except Exception as archive_error:
-                  print('Run archive unavailable:',str(archive_error))
-          PY
-  prepare-current:
+  build-with-ninja:
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install cmake==3.31.6
+      - run: python -m pip install cmake==3.31.6 ninja==1.13.2
       - uses: actions/cache/restore@v4
         with:
           path: deps/build-lan/ElegooSlicer_dep
@@ -71,37 +32,157 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      - name: Select bounded compiler concurrency
+        shell: pwsh
+        run: |
+          $memoryGB = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+          $workers = if ($memoryGB -ge 14) { 3 } else { 2 }
+          "CMAKE_BUILD_PARALLEL_LEVEL=$workers" >> $env:GITHUB_ENV
+          "Compiler workers: $workers; runner RAM: $([math]::Round($memoryGB, 1)) GB"
       - name: Compile translations
-        timeout-minutes: 3
+        timeout-minutes: 5
         shell: pwsh
         run: |
           cmd /c scripts\run_gettext.bat
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Configure focused C++ validation
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          python -m pip install ninja
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
-          $prefix = "$workspace/deps/build-lan/ElegooSlicer_dep/usr/local"
-          cmake -S . -B build-syntax -G Ninja "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSLIC3R_PCH=OFF -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1 -DELEGOO_INTERNAL_TESTING=0 -DELEGOO_ENABLE_DEBUG_OUTPUT=0
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Type-check changed C++ files
-        timeout-minutes: 15
-        run: python packaging/check_modified_cpp.py
       - name: Prepare verified LAN web resources
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          python packaging/prepare_lan_web.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Configure the main application
+        timeout-minutes: 5
+        run: python packaging/prepare_lan_web.py
+      - name: Configure the Windows application
         timeout-minutes: 5
         shell: pwsh
         run: |
           $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
           $prefix = "$workspace/deps/build-lan/ElegooSlicer_dep/usr/local"
-          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$workspace/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1 -DELEGOO_INTERNAL_TESTING=0 -DELEGOO_ENABLE_DEBUG_OUTPUT=0
+          cmake -S . -B build-lan -G Ninja "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$workspace/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_PCH=ON -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1 -DELEGOO_INTERNAL_TESTING=0 -DELEGOO_ENABLE_DEBUG_OUTPUT=0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile the Windows application
+        timeout-minutes: 95
+        shell: pwsh
+        run: |
+          cmake --build build-lan --config Release --parallel $env:CMAKE_BUILD_PARALLEL_LEVEL 2>&1 | Tee-Object -FilePath build-lan/compile.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage and inspect the application
+        shell: pwsh
+        run: |
+          cmake --install build-lan --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = Get-ChildItem build-lan/stage -Recurse -File | Where-Object { $_.Extension -in @('.dll','.lib','.exe') -and $_.BaseName -match '^(lib)?(agora|aosl|sentry|crashpad)' }
+          if ($bad) { $bad | ForEach-Object { Write-Host $_.FullName }; throw 'Excluded cloud library in installation stage' }
+          $imports = & dumpbin /DEPENDENTS build-lan/stage/ElegooSlicer.dll
+          if ($LASTEXITCODE -or ($imports -match '(agora|aosl|sentry|crashpad).*\.dll')) { throw 'Application imports an excluded cloud library' }
+      - name: Test local network policies
+        shell: pwsh
+        run: |
+          cmake -S tests/lan_privacy -B build-policy -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-policy --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build-policy -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package the Windows installer
+        shell: pwsh
+        run: |
+          python packaging/make_public_ranges.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python packaging/prepare_installer.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & 'C:/Program Files (x86)/NSIS/makensis.exe' packaging/lan-installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe -Algorithm SHA256 | Format-List
+      - name: Verify command-line startup
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath build-lan/stage/local-slicer-lan.exe -ArgumentList '--help' -WindowStyle Hidden -PassThru -RedirectStandardOutput build-lan/help.txt -RedirectStandardError build-lan/help-errors.txt
+          if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Slicer CLI startup timed out' }
+          if ($process.ExitCode -ne 0) { Get-Content build-lan/help-errors.txt; throw 'Slicer CLI startup failed' }
+          Get-Content build-lan/help.txt -TotalCount 30
+      - name: Test silent installation and safe uninstallation
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP 'LocalSlicerLAN'
+          $installer = (Resolve-Path build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe).Path
+          $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Silent installation failed' }
+          $program = Join-Path $installRoot 'local-slicer-lan.exe'
+          if (-not (Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
+          $rules = @(Get-NetFirewallRule -Group LocalSlicerLAN | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($rules.Count -ne 2 -or @($rules | Where-Object { $_.Action -ne 'Block' -or $_.Direction -ne 'Outbound' -or $_.Enabled -ne 'True' }).Count) { throw 'Expected application-specific firewall rules missing' }
+          $preserved = Join-Path $installRoot 'keep-user-file.txt'
+          Set-Content -LiteralPath $preserved -Value 'Preserve user-created files during uninstall.'
+          $process = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S', "_?=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $program)) { throw 'Uninstallation failed' }
+          if (-not (Test-Path -LiteralPath $preserved)) { throw 'Uninstaller deleted a user-created file' }
+          $remaining = @(Get-NetFirewallRule -Group LocalSlicerLAN -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($remaining.Count) { throw 'Uninstaller left this installation firewall rules behind' }
+          'Installer, firewall rules and non-destructive uninstaller passed.'
+      - name: Upload Windows test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalSlicerLAN-1.5.3.5-Windows-x64
+          path: |
+            build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe
+            build-lan/help.txt
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: slicer-diagnostics
+          path: |
+            build-lan/**/*.log
+            build-lan/**/CMakeCache.txt
+          retention-days: 7
 
+      - name: Preserve compiled stage after a later failure
+        if: failure() && hashFiles('build-lan/stage/local-slicer-lan.exe') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalSlicerLAN-compiled-stage-x64
+          path: build-lan/stage/
+          retention-days: 1
+  watch-builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep the first verified installer and stop duplicate compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import os, json, time, urllib.request
+          repo='https://api.github.com/repos/guilhermesomc/ElegooSlicer'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          old_id=47176646084
+          old_head='f8a3cf7eab13005cc49da782d6ec4c333c74894d'
+          current=int(os.environ['GITHUB_RUN_ID'])
+          def get(path):
+              return json.load(urllib.request.urlopen(urllib.request.Request(repo+path,headers=headers),timeout=30))
+          def cancel(run):
+              request=urllib.request.Request(repo+'/actions/runs/'+str(run)+'/cancel',headers=headers,method='POST',data=b'')
+              with urllib.request.urlopen(request,timeout=30) as response: print('Stopped duplicate build',run,response.status,flush=True)
+          difference=get('/compare/'+old_head+'...'+os.environ['GITHUB_SHA'])
+          allowed={'.github/workflows/diagnose_lan_build.yml','packaging/check_modified_cpp.py'}
+          if any(item['filename'] not in allowed for item in difference.get('files',[])):
+              raise SystemExit('Product source differs; keep both builds independent')
+          previous=None
+          for attempt in range(160):
+              old=get('/actions/runs/'+str(old_id)+'?check='+str(time.time_ns()))
+              if old['head_sha'] != old_head: raise SystemExit('Original run identity mismatch')
+              jobs=get('/actions/runs/'+str(current)+'/jobs?per_page=100&check='+str(time.time_ns()))['jobs']
+              build=next((j for j in jobs if j['name']=='build-with-ninja'),None)
+              state=(old['status'],old['conclusion'],build['status'] if build else None,build['conclusion'] if build else None)
+              if state != previous: print('Build states:',state,flush=True); previous=state
+              if old['status']=='completed' and old['conclusion']=='success':
+                  artifacts=get('/actions/runs/'+str(old_id)+'/artifacts')['artifacts']
+                  if any(a['name']=='LocalSlicerLAN-1.5.3.5-Windows-x64' and not a['expired'] for a in artifacts):
+                      print('Original build produced the verified installer.',flush=True)
+                      cancel(current); break
+              if build and build['status']=='completed':
+                  if build['conclusion']=='success' and old['status']!='completed': cancel(old_id)
+                  break
+              time.sleep(45)
+          else: raise SystemExit('Build observer timed out')
+          PY
