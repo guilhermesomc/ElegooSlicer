@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python - <<'PY'
-          import os, urllib.request, urllib.parse, json
+          import os, urllib.request, urllib.parse, json, time
           class SafeRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
@@ -55,10 +55,11 @@ jobs:
               request=urllib.request.Request(base+'/jobs/144467090725',headers=headers)
               job=json.load(urllib.request.urlopen(request,timeout=30))
               print('Dependency job:',job['status'],job['conclusion'])
-              request=urllib.request.Request(base+'/jobs/144467090725/logs',headers=headers)
+              request=urllib.request.Request(base+'/jobs/144467090725/logs?check='+str(time.time_ns()),headers=headers)
               log=opener.open(request,timeout=60).read().decode('utf-8',errors='replace')
               lines=log.splitlines()
               errors=[line for line in lines if any(word in line for word in ['error C','fatal error','CMake Error','error MSB'])]
+              print('Log bytes:',len(log))
               print('ERRORS:',*errors[-30:],sep='\n')
               print('TAIL:',*lines[-45:],sep='\n')
           except Exception as error:
