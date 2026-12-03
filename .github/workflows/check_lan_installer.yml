@@ -1,0 +1,45 @@
+name: Verify LAN installer infrastructure
+on:
+  push:
+    branches: ['codex/lan-installer-check']
+permissions:
+  contents: read
+jobs:
+  installer-fixture:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare non-executable installation fixture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path build-lan/stage -Force | Out-Null
+          Set-Content build-lan/stage/local-slicer-lan.exe -Value 'Installer-only fixture; this is not a slicer executable.'
+          python packaging/make_public_ranges.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python packaging/prepare_installer.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & 'C:/Program Files (x86)/NSIS/makensis.exe' packaging/lan-installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test silent installation and safe uninstallation
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP 'LocalSlicerLAN'
+          $installer = (Resolve-Path build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe).Path
+          $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Silent installation failed' }
+          $program = Join-Path $installRoot 'local-slicer-lan.exe'
+          if (-not (Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
+          $rules = @(Get-NetFirewallRule -Group LocalSlicerLAN | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($rules.Count -ne 2 -or @($rules | Where-Object { $_.Action -ne 'Block' -or $_.Direction -ne 'Outbound' -or $_.Enabled -ne 'True' }).Count) { throw 'Expected application-specific firewall rules missing' }
+          $preserved = Join-Path $installRoot 'keep-user-file.txt'
+          Set-Content -LiteralPath $preserved -Value 'Preserve user-created files during uninstall.'
+          $process = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S', "_?=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $program)) { throw 'Uninstallation failed' }
+          if (-not (Test-Path -LiteralPath $preserved)) { throw 'Uninstaller deleted a user-created file' }
+          $remaining = @(Get-NetFirewallRule -Group LocalSlicerLAN -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($remaining.Count) { throw 'Uninstaller left this installation firewall rules behind' }
+          'Installer, firewall rules and non-destructive uninstaller passed.'
