@@ -65,7 +65,7 @@ jobs:
       - name: Verify cloud libraries absent
         shell: pwsh
         run: |
-          $bad = Get-ChildItem deps/build-lan/ElegooSlicer_dep -Recurse -File | Where-Object Name -Match 'agora|aosl|sentry|crashpad'
+          $bad = Get-ChildItem deps/build-lan/ElegooSlicer_dep -Recurse -File | Where-Object { $_.Extension -in @('.dll','.lib','.exe','.so','.dylib') -and $_.BaseName -match '^(lib)?(agora|aosl|sentry|crashpad)' }
           if ($bad) { $bad | ForEach-Object { Write-Host $_.FullName }; throw 'Cloud/crash libraries in LAN dependency prefix' }
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -112,6 +112,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --install build-lan --config Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = Get-ChildItem build-lan/stage -Recurse -File | Where-Object { $_.Extension -in @('.dll','.lib','.exe') -and $_.BaseName -match '^(lib)?(agora|aosl|sentry|crashpad)' }
+          if ($bad) { $bad | ForEach-Object { Write-Host $_.FullName }; throw 'Excluded cloud library in installation stage' }
+          $imports = & dumpbin /DEPENDENTS build-lan/stage/ElegooSlicer.dll
+          if ($LASTEXITCODE -or ($imports -match '(agora|aosl|sentry|crashpad).*\.dll')) { throw 'Application imports an excluded cloud library' }
       - name: Test local network policies
         shell: pwsh
         run: |

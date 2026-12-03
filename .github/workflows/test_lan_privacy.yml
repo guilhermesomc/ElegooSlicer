@@ -10,7 +10,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   privacy:
     runs-on: windows-2022
@@ -32,37 +31,4 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build-policy -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-  dependency-log:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - name: Summarize the ongoing cold dependency build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import os, urllib.request, urllib.parse, json, time
-          class SafeRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
-                  if urllib.parse.urlsplit(newurl).hostname != 'api.github.com':
-                      redirected.remove_header('Authorization')
-                  return redirected
-          opener=urllib.request.build_opener(SafeRedirect())
-          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
-          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions'
-          try:
-              request=urllib.request.Request(base+'/jobs/144467090725',headers=headers)
-              job=json.load(urllib.request.urlopen(request,timeout=30))
-              print('Dependency job:',job['status'],job['conclusion'])
-              request=urllib.request.Request(base+'/jobs/144467090725/logs?check='+str(time.time_ns()),headers=headers)
-              log=opener.open(request,timeout=60).read().decode('utf-8',errors='replace')
-              lines=log.splitlines()
-              errors=[line for line in lines if any(word in line for word in ['error C','fatal error','CMake Error','error MSB'])]
-              print('Log bytes:',len(log))
-              print('ERRORS:',*errors[-30:],sep='\n')
-              print('TAIL:',*lines[-45:],sep='\n')
-          except Exception as error:
-              print('Live log is not yet available:',str(error))
-          PY
 

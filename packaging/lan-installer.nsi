@@ -29,7 +29,7 @@ Section "Local Slicer LAN"
   nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Set-LanNetworkRules.ps1" -InstallDirectory "$INSTDIR"'
   Pop $0
   StrCmp $0 "0" configured
-  MessageBox MB_ICONSTOP "The local-network restriction could not be installed. Installation stopped."
+  MessageBox MB_ICONSTOP "The local-network restriction could not be installed. Installation stopped." /SD IDOK
   SetErrorLevel 1
   Abort
   configured:
