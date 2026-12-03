@@ -16,7 +16,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -u - <<'PY'
-          import os, urllib.request, urllib.parse, json, time
+          import os, urllib.request, urllib.parse, json, time, io, zipfile
           class SafeRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
@@ -38,5 +38,17 @@ jobs:
               print('TAIL:',*lines[-70:],sep='\n')
           except Exception as error:
               print('Current log unavailable:',str(error))
+              try:
+                  run='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions/runs/47176646084/logs?check='+str(time.time_ns())
+                  request=urllib.request.Request(run,headers=headers)
+                  payload=opener.open(request,timeout=60).read()
+                  with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                      print('Run log entries:',archive.namelist()[:80])
+                      for name in archive.namelist():
+                          if 'slicer' in name.lower() and 'compile' in name.lower():
+                              text=archive.read(name).decode('utf-8',errors='replace')
+                              print(name,'TAIL:',text[-10000:])
+              except Exception as archive_error:
+                  print('Run archive unavailable:',str(archive_error))
           PY
 
