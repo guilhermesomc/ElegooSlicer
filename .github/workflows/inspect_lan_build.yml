@@ -1,0 +1,54 @@
+name: Inspect full LAN build result
+on:
+  push:
+    branches: ['codex/lan-log-review']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Wait for the original build and summarize its log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import os,json,time,urllib.request,zipfile,io,gzip,re
+          base='https://api.github.com/repos/guilhermesomc/ElegooSlicer'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          def get(path):
+              return json.load(urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=30))
+          for attempt in range(30):
+              run=get('/actions/runs/47176646084?check='+str(time.time_ns()))
+              if run['head_sha']!='f8a3cf7eab13005cc49da782d6ec4c333c74894d': raise SystemExit('Build identity mismatch')
+              if run['status']=='completed':
+                  print('Original build result:',run['conclusion'],flush=True); break
+              time.sleep(45)
+          else: raise SystemExit('Build did not finish within the observation period')
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,request,fp,code,message,response_headers,newurl):
+                  redirected=super().redirect_request(request,fp,code,message,response_headers,newurl)
+                  if redirected is not None: redirected.remove_header('Authorization')
+                  return redirected
+          opener=urllib.request.build_opener(Redirect())
+          for attempt in range(4):
+              try:
+                  request=urllib.request.Request(base+'/actions/jobs/144505082067/logs?check='+str(time.time_ns()),headers=headers)
+                  data=opener.open(request,timeout=120).read(); break
+              except Exception as error:
+                  if attempt==3: raise
+                  print('Waiting for log archive:',str(error),flush=True); time.sleep(30)
+          if data[:2]==b'PK':
+              archive=zipfile.ZipFile(io.BytesIO(data))
+              data=b'\n'.join(archive.read(name) for name in archive.namelist())
+          if data[:2]==b'\x1f\x8b': data=gzip.decompress(data)
+          lines=data.decode('utf-8-sig',errors='replace').splitlines()
+          errors=[line for line in lines if re.search(r'error [A-Z]+\d+|fatal error|FAILED:|LNK\d+|MSB\d+|ninja:|CMake Error|[Cc]ancel',line)]
+          progress=[line for line in lines if re.search(r'\.cpp(?:\s|$)|Building CXX|Linking|[Ii]nstall|[0-9A-Fa-f]{64}',line)]
+          print('Log bytes:',len(data),'lines:',len(lines),flush=True)
+          print('\n--- Last relevant diagnostics ---\n'+'\n'.join(errors[-60:]),flush=True)
+          print('\n--- Last compile/package progress ---\n'+'\n'.join(progress[-100:]),flush=True)
+          print('\n--- Final log lines ---\n'+'\n'.join(lines[-70:]),flush=True)
+          PY
