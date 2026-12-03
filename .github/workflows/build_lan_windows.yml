@@ -66,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $bad = Get-ChildItem deps/build-lan/ElegooSlicer_dep -Recurse -File | Where-Object Name -Match 'agora|aosl|sentry|crashpad'
-          if ($bad) { $bad | Select-Object FullName; throw 'Cloud/crash libraries in LAN dependency prefix' }
+          if ($bad) { $bad | ForEach-Object { Write-Host $_.FullName }; throw 'Cloud/crash libraries in LAN dependency prefix' }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
