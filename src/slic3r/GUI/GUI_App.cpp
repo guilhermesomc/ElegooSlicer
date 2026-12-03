@@ -9131,42 +9131,12 @@ bool GUI_App::check_url_association(std::wstring url_prefix, std::wstring& reg_b
 
 void GUI_App::associate_url(std::wstring url_prefix)
 {
-#ifdef WIN32
-    if (is_running_in_msix())
-        return;
-    boost::filesystem::path binary_path(boost::filesystem::canonical(boost::dll::program_location()));
-    wxString wbinary = from_path(binary_path);
-    BOOST_LOG_TRIVIAL(info) << "Downloader registration: Path of binary: " << wbinary.ToUTF8().data();
-
-    wxString key_string = "\"" + wbinary + "\" \"%1\"";
-
-    wxRegKey key_first(wxRegKey::HKCU, "Software\\Classes\\" + url_prefix);
-    wxRegKey key_full(wxRegKey::HKCU, "Software\\Classes\\" + url_prefix + "\\shell\\open\\command");
-    if (!key_first.Exists()) {
-        key_first.Create(false);
-    }
-    key_first.SetValue("URL Protocol", "");
-
-    if (!key_full.Exists()) {
-        key_full.Create(false);
-    }
-    key_full = key_string;
-#elif defined(__linux__) && defined(SLIC3R_DESKTOP_INTEGRATION)
-    DesktopIntegrationDialog::perform_downloader_desktop_integration(into_u8(url_prefix));
-#endif // WIN32
+    (void)url_prefix; // Vendor download protocols are disabled.
 }
 
 void GUI_App::disassociate_url(std::wstring url_prefix)
 {
-#ifdef WIN32
-    if (is_running_in_msix())
-        return;
-    wxRegKey key_full(wxRegKey::HKCU, "Software\\Classes\\" + url_prefix + "\\shell\\open\\command");
-    if (!key_full.Exists()) {
-        return;
-    }
-    key_full = "";
-#endif // WIN32
+    (void)url_prefix; // Vendor download protocols are disabled.
 }
 
 

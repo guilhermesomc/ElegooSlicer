@@ -13,6 +13,7 @@
 #endif
 #include <wx/uri.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 #if defined(__WIN32__) || defined(__WXMAC__)
 #include "wx/private/jsscriptwrapper.h"
 #endif
@@ -55,13 +56,18 @@ public:
     WebViewEdge()
     {
         Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent& event) {
-            m_privacyReady = Slic3r::GUI::LanWebViewPolicy::install(
-                static_cast<ICoreWebView2*>(GetNativeBackend()));
-            if (!m_privacyReady) {
+            wxWeakRef<WebViewEdge> self(this);
+            const bool accepted = Slic3r::GUI::LanWebViewPolicy::install(
+                static_cast<ICoreWebView2*>(GetNativeBackend()), [self](bool ready) {
+                    if (!self) return;
+                    self->m_privacyReady = ready;
+                    if (ready) self->LoadURL(self->m_pendingLocalUrl);
+                    else wxLogError("The local web request filter could not start.");
+                });
+            if (!accepted) {
                 wxLogError("The local web request filter could not start. Install a current Microsoft WebView2 runtime to use printer pages.");
                 return;
             }
-            LoadURL(m_pendingLocalUrl);
             event.Skip();
         });
     }

@@ -44,6 +44,18 @@ int main()
         const auto host = "172." + std::to_string(second) + ".1.1";
         if (is_local_host(host) != (second >= 16 && second <= 31)) ++failures;
     }
+    const std::vector<std::string> web_allowed = {
+        "file:///C:/test/index.html", "file://C:/test/index.html?lang=pt",
+        "about:blank", "memory:test", "data:text/html,hi", "blob:local",
+        "ws://192.168.1.1:3030/websocket", "wss://127.0.0.1:8443/path"
+    };
+    const std::vector<std::string> web_blocked = {
+        "file://server/share/index.html", "file:////server/share/index.html",
+        "https://www.nexprint.com", "ws://matrix.elegoo.com:3030", "wss://8.8.8.8:443",
+        "file:///C:\\server\\path", "file://localhost/share"
+    };
+    for (const auto& url : web_allowed) if (!is_local_web_url(url)) ++failures;
+    for (const auto& url : web_blocked) if (is_local_web_url(url)) ++failures;
     std::cout << "URL cases: " << allowed.size() + blocked.size()
               << "; IPv4 boundary cases: 256; failures: " << failures << '\n';
     return failures ? 1 : 0;

@@ -4,6 +4,7 @@
 #include <WebView2.h>
 #include <wrl.h>
 #include <string>
+#include <functional>
 #include "slic3r/Utils/LocalNetworkPolicy.hpp"
 namespace Slic3r { namespace GUI { namespace LanWebViewPolicy {
 inline bool allowed(LPCWSTR uri)
@@ -18,7 +19,7 @@ inline bool allowed(LPCWSTR uri)
 }
 // Install before navigating away from about:blank. This covers frames, workers,
 // HTTP subresources and WebSocket requests independently of the slicer's curl.
-inline bool install(ICoreWebView2* view)
+inline bool install(ICoreWebView2* view, std::function<void(bool)> on_ready = {})
 {
     using Microsoft::WRL::ComPtr;
     using Microsoft::WRL::Callback;
@@ -64,6 +65,11 @@ inline bool install(ICoreWebView2* view)
     if (FAILED(view->add_NewWindowRequested(new_window.Get(), &token))) return false;
     // LAN camera transport uses local WebSocket/HTTP. Disable cloud RTC and its
     // STUN/TURN path, which does not pass through HTTP resource interception.
+    const auto completed = Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+        [on_ready](HRESULT result, LPCWSTR) -> HRESULT {
+            if (on_ready) on_ready(SUCCEEDED(result));
+            return S_OK;
+        });
     return SUCCEEDED(view->AddScriptToExecuteOnDocumentCreated(LR"JS(
         (() => {
             const local = value => {
@@ -96,7 +102,7 @@ inline bool install(ICoreWebView2* view)
                 Object.defineProperty(window, key, {value: Disabled, writable: false, configurable: false});
             }
         })();
-    )JS", nullptr));
+    )JS", completed.Get()));
 }
 } } }
 #endif

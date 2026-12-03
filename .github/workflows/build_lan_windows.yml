@@ -100,11 +100,13 @@ jobs:
       - name: Configure and compile
         shell: pwsh
         run: |
+          cmd /c scripts\run_gettext.bat
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python packaging/prepare_lan_web.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $workspace = $env:GITHUB_WORKSPACE.Replace('\', '/')
           $prefix = "$workspace/deps/build-lan/ElegooSlicer_dep/usr/local"
-          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$workspace/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1
+          cmake -S . -B build-lan -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DCMAKE_INSTALL_PREFIX=$workspace/build-lan/stage" -DCMAKE_BUILD_TYPE=Release -DSLIC3R_MSVC_COMPILE_PARALLEL=OFF -DSLIC3R_MSVC_PDB=OFF -DBBL_RELEASE_TO_PUBLIC=1 -DELEGOO_INTERNAL_TESTING=0 -DELEGOO_ENABLE_DEBUG_OUTPUT=0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build-lan --config Release --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

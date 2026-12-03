@@ -350,18 +350,7 @@ if (WIN32)
         install(TARGETS ElegooSlicer_app_gui RUNTIME DESTINATION ".")
     endif ()
     install(FILES ${output_dlls_${build_type}} DESTINATION ".")
-    if (sentry_FOUND)
-        elegooslicer_install_sentry_handler()
-    endif ()
 else ()
     install(TARGETS ElegooSlicer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
-    if (sentry_FOUND)
-        elegooslicer_install_sentry_handler()
-    endif ()
     
-    # Install Agora shared libraries for Linux
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-
-
-    endif()
 endif ()
