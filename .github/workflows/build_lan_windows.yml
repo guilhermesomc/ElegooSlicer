@@ -138,6 +138,25 @@ jobs:
           if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Slicer CLI startup timed out' }
           if ($process.ExitCode -ne 0) { Get-Content build-lan/help-errors.txt; throw 'Slicer CLI startup failed' }
           Get-Content build-lan/help.txt -TotalCount 30
+      - name: Test silent installation and safe uninstallation
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP 'LocalSlicerLAN'
+          $installer = (Resolve-Path build-lan/LocalSlicerLAN-1.5.3.5-Windows-x64-Setup.exe).Path
+          $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Silent installation failed' }
+          $program = Join-Path $installRoot 'local-slicer-lan.exe'
+          if (-not (Test-Path -LiteralPath $program)) { throw 'Installed executable missing' }
+          $rules = @(Get-NetFirewallRule -Group LocalSlicerLAN | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($rules.Count -ne 2 -or @($rules | Where-Object { $_.Action -ne 'Block' -or $_.Direction -ne 'Outbound' -or $_.Enabled -ne 'True' }).Count) { throw 'Expected application-specific firewall rules missing' }
+          $preserved = Join-Path $installRoot 'keep-user-file.txt'
+          Set-Content -LiteralPath $preserved -Value 'Preserve user-created files during uninstall.'
+          $process = Start-Process -FilePath (Join-Path $installRoot 'Uninstall.exe') -ArgumentList '/S', "_?=$installRoot" -WindowStyle Hidden -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $program)) { throw 'Uninstallation failed' }
+          if (-not (Test-Path -LiteralPath $preserved)) { throw 'Uninstaller deleted a user-created file' }
+          $remaining = @(Get-NetFirewallRule -Group LocalSlicerLAN -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $program })
+          if ($remaining.Count) { throw 'Uninstaller left this installation firewall rules behind' }
+          'Installer, firewall rules and non-destructive uninstaller passed.'
       - name: Upload Windows test build
         uses: actions/upload-artifact@v4
         with:
@@ -154,3 +173,4 @@ jobs:
             build-lan/**/*.log
             build-lan/**/CMakeCache.txt
           retention-days: 7
+

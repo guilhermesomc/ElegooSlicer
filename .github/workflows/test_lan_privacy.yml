@@ -41,7 +41,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python - <<'PY'
-          import os, urllib.request, json
+          import os, urllib.request, urllib.parse, json
+          class SafeRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  redirected=super().redirect_request(req,fp,code,msg,headers,newurl)
+                  if urllib.parse.urlsplit(newurl).hostname != 'api.github.com':
+                      redirected.remove_header('Authorization')
+                  return redirected
+          opener=urllib.request.build_opener(SafeRedirect())
           headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
           base='https://api.github.com/repos/guilhermesomc/ElegooSlicer/actions'
           try:
@@ -49,7 +56,7 @@ jobs:
               job=json.load(urllib.request.urlopen(request,timeout=30))
               print('Dependency job:',job['status'],job['conclusion'])
               request=urllib.request.Request(base+'/jobs/144467090725/logs',headers=headers)
-              log=urllib.request.urlopen(request,timeout=60).read().decode('utf-8',errors='replace')
+              log=opener.open(request,timeout=60).read().decode('utf-8',errors='replace')
               lines=log.splitlines()
               errors=[line for line in lines if any(word in line for word in ['error C','fatal error','CMake Error','error MSB'])]
               print('ERRORS:',*errors[-30:],sep='\n')
