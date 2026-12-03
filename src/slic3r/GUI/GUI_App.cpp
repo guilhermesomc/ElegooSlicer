@@ -271,7 +271,7 @@ bool is_associate_files(std::wstring extend)
     wchar_t app_path[MAX_PATH];
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
-    std::wstring prog_id             = L" Elegoo.Slicer.1";
+    std::wstring prog_id             = L"LocalSlicerLAN.Model.1";
     std::wstring reg_base            = L"Software\\Classes";
     std::wstring reg_extension       = reg_base + L"\\." + extend;
 
@@ -9058,8 +9058,8 @@ void GUI_App::associate_files(std::wstring extend)
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
-    std::wstring prog_id = L" Elegoo.Slicer.1";
-    std::wstring prog_desc = L"ElegooSlicer";
+    std::wstring prog_id = L"LocalSlicerLAN.Model.1";
+    std::wstring prog_desc = L"Local Slicer LAN";
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;
@@ -9085,8 +9085,8 @@ void GUI_App::disassociate_files(std::wstring extend)
     ::GetModuleFileNameW(nullptr, app_path, sizeof(app_path));
 
     std::wstring prog_path = L"\"" + std::wstring(app_path) + L"\"";
-    std::wstring prog_id = L" Elegoo.Slicer.1";
-    std::wstring prog_desc = L"ElegooSlicer";
+    std::wstring prog_id = L"LocalSlicerLAN.Model.1";
+    std::wstring prog_desc = L"Local Slicer LAN";
     std::wstring prog_command = prog_path + L" \"%1\"";
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;

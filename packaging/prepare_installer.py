@@ -6,6 +6,8 @@ stage = root/'build-lan/stage'
 if not (stage/'local-slicer-lan.exe').is_file(): raise SystemExit('Compiled LAN executable missing')
 for name in ['Set-LanNetworkRules.ps1','public-address-ranges.json']:
     shutil.copyfile(root/'packaging'/name, stage/name)
+for name in ['LICENSE.txt','README_LAN.md']:
+    shutil.copyfile(root/name, stage/name)
 files = sorted(p for p in stage.rglob('*') if p.is_file())
 directories = sorted((p for p in stage.rglob('*') if p.is_dir()), key=lambda p: len(p.parts), reverse=True)
 def quote(path):

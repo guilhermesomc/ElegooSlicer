@@ -12,3 +12,16 @@ if(MSVC)
     target_compile_options(webview_policy_compile PRIVATE /W4 /WX /EHsc /utf-8)
 endif()
 add_test(NAME local_destinations COMMAND network_policy_test)
+if(WIN32)
+    add_executable(browser_policy_probe browser_policy_probe.cpp)
+    target_compile_features(browser_policy_probe PRIVATE cxx_std_17)
+    target_include_directories(browser_policy_probe PRIVATE ../../src ../../deps/WebView2/include)
+    target_compile_options(browser_policy_probe PRIVATE /W4 /WX /EHsc /utf-8)
+    target_link_libraries(browser_policy_probe PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/lib/win-x64/WebView2Loader.dll.lib" ole32 user32)
+    add_custom_command(TARGET browser_policy_probe POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/lib/win-x64/WebView2Loader.dll"
+        "$<TARGET_FILE_DIR:browser_policy_probe>")
+    add_test(NAME browser_destinations COMMAND browser_policy_probe "${CMAKE_CURRENT_BINARY_DIR}/probe-profile")
+    set_tests_properties(browser_destinations PROPERTIES TIMEOUT 25)
+endif()

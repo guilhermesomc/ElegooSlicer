@@ -546,7 +546,7 @@ void AppConfig::set_defaults()
     // }
 
     if (get("sync_system_preset").empty()) {
-        set_bool("sync_system_preset", true);
+        set_bool("sync_system_preset", false);
     }
 
     if (get("backup_switch").empty() || get("version") < "01.06.00.00") {
