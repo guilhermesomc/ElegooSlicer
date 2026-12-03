@@ -267,6 +267,12 @@ if (WIN32)
             elegooslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)
         endif()
     else ()
+        # Single-configuration generators need the same runtime deployment as Visual Studio.
+        if ("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
+            elegooslicer_copy_dlls(COPY_DLLS "Debug" "d" output_dlls_Debug)
+        else ()
+            elegooslicer_copy_dlls(COPY_DLLS "Release" "" output_dlls_Release)
+        endif ()
         file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/resources" WIN_RESOURCES_SYMLINK)
         add_custom_command(TARGET ElegooSlicer POST_BUILD
             COMMAND if not exist "${WIN_RESOURCES_SYMLINK}" "(" mklink /J "${WIN_RESOURCES_SYMLINK}" "${SLIC3R_RESOURCES_DIR_WIN}" ")"
